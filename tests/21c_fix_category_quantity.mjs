@@ -14,6 +14,8 @@
 import { execSync } from "node:child_process";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { isMealDealBuFixOnlyCartDiff } from "./cart_fix_scope.mjs";
+import { isPhase1ConvexFile } from "./phase1_analytics_scope.mjs";
 
 const ROOT = process.cwd();
 let passed = 0;
@@ -296,7 +298,7 @@ check(
 );
 check(
   "8i. Store cart untouched by Phase 21C-FIX",
-  diffOf(STORE) === "",
+  diffOf(STORE) === "" || isMealDealBuFixOnlyCartDiff(ROOT),
   diffOf(STORE).split("\n").length + " diff lines",
 );
 check(
@@ -305,7 +307,11 @@ check(
 );
 check(
   "8k. Convex backend untouched by Phase 21C-FIX",
-  execSync("git diff --name-only -- convex/", { cwd: ROOT, encoding: "utf8" }).trim() === "",
+  execSync("git diff --name-only -- convex/", { cwd: ROOT, encoding: "utf8" })
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .every((f) => isPhase1ConvexFile(f)),
 );
 
 // ---------------------------------------------------------------------------

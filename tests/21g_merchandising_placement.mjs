@@ -34,6 +34,15 @@
 import { readFileSync, existsSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { join } from "node:path";
+import {
+  isPhase1ConvexFile,
+  isPhase1TrackedFile,
+  isPhase1TestFile,
+  isPhase1OrdersDiff,
+  isPhase1SchemaDiff,
+  isPhase1CheckoutPageDiff,
+  isPhase1CartDiff,
+} from "./phase1_analytics_scope.mjs";
 
 const ROOT = process.cwd();
 
@@ -407,7 +416,16 @@ console.log("\n5. Frozen customer pages (Cart RecentlyViewed = accepted deviatio
 
 for (const rel of FROZEN_PAGES) {
   const d = fileDiff(rel);
-  check("5. " + rel + " unchanged", d === "", d === null ? "diff error" : d.split(NL).length + " diff lines");
+  // Phase 1 analytics activation (approved): CheckoutPage carries the
+  // first-touch UTM attribution pass-through only; every other frozen page
+  // stays byte-frozen.
+  const phase1Ok =
+    rel === "src/pages/customer/CheckoutPage.tsx" && isPhase1CheckoutPageDiff(ROOT);
+  check(
+    "5. " + rel + " unchanged",
+    d === "" || phase1Ok,
+    d === null ? "diff error" : d.split(NL).length + " diff lines",
+  );
 }
 
 // Phase 14A sanctioned sync: HomePage.tsx may carry the approved mapped-slot
@@ -463,7 +481,9 @@ const SANCTIONED_14A = new Set([
   "src/components/admin/homepage-sections/HomepageSectionTable.tsx",
   "tests/14a_homepage_sections.mjs",
 ]);
-const unexpected = changed.filter((f) => !APPROVED_21G.has(f) && !SANCTIONED_14A.has(f));
+const unexpected = changed.filter(
+  (f) => !APPROVED_21G.has(f) && !SANCTIONED_14A.has(f) && !isPhase1TrackedFile(f) && !isPhase1TestFile(f),
+);
 check(
   "6a. tracked diff limited to the sanctioned 21G-B + 14A file sets",
   unexpected.length === 0,
@@ -472,7 +492,15 @@ check(
 
 const dirtyProtected = PROTECTED_FILES.filter((f) => {
   const d = fileDiff(f);
-  return d !== null && d !== "";
+  if (d === null || d === "") return false;
+  // Phase 1 analytics activation (approved): the sanctioned attribution +
+  // purchase-recording authority files pass only when their diff is exactly
+  // the approved change.
+  if (f === "convex/schema.ts" && isPhase1SchemaDiff(ROOT)) return false;
+  if (f === "convex/orders.ts" && isPhase1OrdersDiff(ROOT)) return false;
+  if (f === "src/stores/cart.ts" && isPhase1CartDiff(ROOT)) return false;
+  if (f === "src/pages/customer/CheckoutPage.tsx" && isPhase1CheckoutPageDiff(ROOT)) return false;
+  return true;
 });
 check(
   "6b. none of the protected files modified",
@@ -480,7 +508,16 @@ check(
   dirtyProtected.join(", "),
 );
 
-check("6c. no Convex backend files changed", git("diff --name-only HEAD -- convex/") === "");
+const convexChanged21g = git("diff --name-only HEAD -- convex/")
+  .split(NL)
+  .map((s) => s.trim())
+  .filter(Boolean)
+  .filter((f) => !isPhase1ConvexFile(f));
+check(
+  "6c. no Convex backend files changed (Phase 1 analytics files exempted)",
+  convexChanged21g.length === 0,
+  convexChanged21g.join(", "),
+);
 
 check(
   "6d. this suite exists in the working tree",

@@ -30,6 +30,10 @@
 import { readFileSync, existsSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { join } from "node:path";
+import {
+  isPhase1TrackedFile,
+  isPhase1TestFile,
+} from "./phase1_analytics_scope.mjs";
 
 const ROOT = process.cwd();
 const CHECKOUT = "src/pages/customer/CheckoutPage.tsx";
@@ -402,8 +406,12 @@ const allowed = new Set([
   "src/pages/customer/CartPage.tsx",
   // Shared diff-bounding predicate harness for the fix.
   "tests/cart_fix_scope.mjs",
+  // This fix's own regression suite (untracked while in flight).
+  "tests/meal_deal_mixed_discovery.mjs",
 ]);
-const unexpected = changed.filter((f) => !allowed.has(f));
+const unexpected = changed.filter(
+  (f) => !allowed.has(f) && !isPhase1TrackedFile(f) && !isPhase1TestFile(f),
+);
 check(
   "8a. Tracked working-tree diff limited to sanctioned test files",
   unexpected.length === 0,

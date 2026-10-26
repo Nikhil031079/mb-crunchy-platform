@@ -42,6 +42,12 @@ import { readFileSync, existsSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { join } from "node:path";
 import { isMealDealBuFixOnlyCartDiff } from "./cart_fix_scope.mjs";
+import {
+  isPhase1OrdersDiff,
+  isPhase1SchemaDiff,
+  isPhase1TrackedFile,
+  isPhase1TestFile,
+} from "./phase1_analytics_scope.mjs";
 
 const ROOT = process.cwd();
 const CHECKOUT = "src/pages/customer/CheckoutPage.tsx";
@@ -527,8 +533,12 @@ const allowed = new Set([
   "src/pages/customer/CartPage.tsx",
   // Shared diff-bounding predicate harness for the fix.
   "tests/cart_fix_scope.mjs",
+  // This fix's own regression suite (untracked while in flight).
+  "tests/meal_deal_mixed_discovery.mjs",
 ]);
-const unexpected = changed.filter((f) => !allowed.has(f));
+const unexpected = changed.filter(
+  (f) => !allowed.has(f) && !isPhase1TrackedFile(f) && !isPhase1TestFile(f),
+);
 check(
   "15a. Tracked working-tree diff limited to the sanctioned 21F files",
   unexpected.length === 0,
@@ -562,8 +572,13 @@ check(
   "15b. None of the 9 protected payment/cart/backend files modified (meal-upgrade BU fix exempted only if diff-bounded)",
   // Meal-upgrade BU fix: cart.ts passes only when its diff is exactly the
   // approved shortfall-BU change (any pricing/persistence edit fails).
+  // Phase 1 analytics activation (approved): orders.ts / schema.ts pass only
+  // when their diffs are exactly the sanctioned attribution + purchase state.
   dirtyProtected.filter(
-    (f) => f !== "src/stores/cart.ts" || !isMealDealBuFixOnlyCartDiff(ROOT),
+    (f) =>
+      !(f === "src/stores/cart.ts" && isMealDealBuFixOnlyCartDiff(ROOT)) &&
+      !(f === "convex/orders.ts" && isPhase1OrdersDiff(ROOT)) &&
+      !(f === "convex/schema.ts" && isPhase1SchemaDiff(ROOT)),
   ).length === 0,
   dirtyProtected.join(", "),
 );

@@ -9,6 +9,7 @@
 import { execSync } from "node:child_process";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { isPhase1ConvexFile } from "./phase1_analytics_scope.mjs";
 
 const ROOT = process.cwd();
 let passed = 0;
@@ -261,11 +262,21 @@ const ALLOWED_21D_C = new Set([
 // Phase 21D-H — ALLOWED test-harness paths (tests/) are outside these
 // 21D production scope checks (customer/admin source files only).
 const ALLOWED_TESTS_PATH = "tests/";
+// Phase 1 analytics activation (approved): the convex analytics cron,
+// analytics helpers, order attribution fields and recovery state are a
+// sanctioned, separately tested change. Excluded here so this guard still
+// catches any OTHER Convex edit.
 const changed = execSync("git diff --name-only", { cwd: ROOT, encoding: "utf8" })
   .split("\n")
   .map((s) => s.trim())
   .filter(Boolean)
-  .filter((f) => !ALLOWED_21D_B.has(f) && !ALLOWED_21D_C.has(f) && !f.startsWith(ALLOWED_TESTS_PATH));
+  .filter(
+    (f) =>
+      !ALLOWED_21D_B.has(f) &&
+      !ALLOWED_21D_C.has(f) &&
+      !isPhase1ConvexFile(f) &&
+      !f.startsWith(ALLOWED_TESTS_PATH),
+  );
 
 check(
   "16. No Convex files changed",

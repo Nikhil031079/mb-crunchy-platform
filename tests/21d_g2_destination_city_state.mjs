@@ -18,6 +18,12 @@ import { execSync } from "node:child_process";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { isMealDealBuFixOnlyCartDiff, isMealDealDiscoveryFixOnlyDiff } from "./cart_fix_scope.mjs";
+import {
+  isPhase1OrdersDiff,
+  isPhase1SchemaDiff,
+  isPhase1TrackedFile,
+  isPhase1TestFile,
+} from "./phase1_analytics_scope.mjs";
 
 const ROOT = process.cwd();
 let passed = 0;
@@ -456,7 +462,11 @@ const dirtyProtected = protectedFiles.filter(
     !(
       f === "src/pages/customer/CartPage.tsx" &&
       isMealDealDiscoveryFixOnlyDiff(ROOT)
-    ),
+    ) &&
+    // Phase 1 analytics activation (approved): orders.ts / schema.ts pass only
+    // when their diffs are exactly the sanctioned attribution + purchase state.
+    !(f === ORDERS && isPhase1OrdersDiff(ROOT)) &&
+    !(f === SCHEMA && isPhase1SchemaDiff(ROOT)),
 );
 check(
   "9a. None of the 18 protected files modified (meal-upgrade BU fix exempted only if diff-bounded)",
@@ -508,8 +518,12 @@ const allowed = new Set([
   "src/pages/customer/CartPage.tsx",
   // Shared diff-bounding predicate harness for the fix.
   "tests/cart_fix_scope.mjs",
+  // This fix's own regression suite (untracked while in flight).
+  "tests/meal_deal_mixed_discovery.mjs",
 ]);
-const unexpected = changed.filter((f) => !allowed.has(f));
+const unexpected = changed.filter(
+  (f) => !allowed.has(f) && !isPhase1TrackedFile(f) && !isPhase1TestFile(f),
+);
 // Post-commit / test-only baseline (21D-H harness sync): empty tracked diff
 // or a test-harness-only diff means the phase's CheckoutPage changes are
 // already committed; any dirty source file still requires CheckoutPage in

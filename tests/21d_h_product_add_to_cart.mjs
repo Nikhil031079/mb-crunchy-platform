@@ -27,6 +27,12 @@ import { readFileSync, existsSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { join } from "node:path";
 import { isMealDealBuFixOnlyCartDiff, isMealDealDiscoveryFixOnlyDiff } from "./cart_fix_scope.mjs";
+import {
+  isPhase1ConvexFile,
+  isPhase1OrdersDiff,
+  isPhase1TrackedFile,
+  isPhase1TestFile,
+} from "./phase1_analytics_scope.mjs";
 
 const ROOT = process.cwd();
 // Phase baseline — diff scope is measured against this commit so the suite
@@ -267,10 +273,13 @@ check(
   )
 );
 check(
-  "D5 cart variant editing preserved; CartPage change confined to discovery rewiring (meal discovery fix exempted only if diff-bounded)",
-  // Mixed-cart discovery fix: CartPage passes only when the hook + CartPage
-  // diffs are exactly the approved discovery change (bounded predicate —
-  // variant-editing, pricing, grouping tokens all fail it).
+  "D5 cart variant editing preserved; CartPage change confined to the reviewed discovery fix (baseline-bounded)",
+  // changedTrackedFiles() spans baseline→worktree (committed + uncommitted),
+  // so a HEAD-diff predicate goes blind once the fix is committed. The
+  // exemption is therefore evaluated against the BASELINE diff: it holds
+  // both while the fix is uncommitted and after it is committed with an
+  // empty tree — and fails on any unrelated, partial, or contaminated
+  // change either way.
   !changedTrackedFiles().some(
     (f) =>
       f.startsWith("src/stores/cart") &&
@@ -279,7 +288,7 @@ check(
     (changedTrackedFiles().every(
       (f) => f !== "src/pages/customer/CartPage.tsx",
     ) ||
-      isMealDealDiscoveryFixOnlyDiff(ROOT))
+      isMealDealDiscoveryFixOnlyDiff(ROOT, BASELINE))
 );
 check(
   "D6 checkout quantity editing + mixed-BU checkout behavior preserved (Checkout UX Upgrade: presence-verified)",
@@ -304,12 +313,21 @@ check(
 );
 check(
   "D8 no Convex backend files changed (schema / orders / Shiprocket / sanitizer)",
-  changedTrackedFiles().every((f) => !f.startsWith("convex/"))
+  changedTrackedFiles()
+    .filter((f) => f.startsWith("convex/"))
+    // Phase 1 analytics activation (approved): the sanctioned analytics cron,
+    // helpers, order attribution fields and recovery state are separately
+    // tested. Any OTHER Convex change since baseline still fails here.
+    .filter((f) => !isPhase1ConvexFile(f)).length === 0
 );
 check(
   "D9 server-authoritative pricing + fail-closed variant validation untouched",
   changedTrackedFiles().every(
-    (f) => f !== "convex/orders.ts" && f !== "convex/utils/variantHelper.ts"
+    (f) =>
+      (f !== "convex/orders.ts" && f !== "convex/utils/variantHelper.ts") ||
+      // Phase 1 analytics activation (approved): orders.ts passes only when
+      // its diff is exactly the sanctioned attribution + purchase state.
+      (f === "convex/orders.ts" && isPhase1OrdersDiff(ROOT))
   )
 );
 
@@ -394,7 +412,9 @@ const allowed = new Set([
   // reviewed, necessary file for this feature (CheckoutPage phone field).
   "src/components/customer/PhoneInput.tsx",
 ]);
-const unexpected = changed.filter((f) => !allowed.has(f));
+const unexpected = changed.filter(
+  (f) => !allowed.has(f) && !isPhase1TrackedFile(f) && !isPhase1TestFile(f),
+);
 check(
   "F1 tracked diff limited to ProductPage + CheckoutPage",
   unexpected.length === 0,

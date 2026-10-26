@@ -17,6 +17,11 @@ import { execSync } from "node:child_process";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { isMealDealBuFixOnlyCartDiff, isMealDealDiscoveryFixOnlyDiff } from "./cart_fix_scope.mjs";
+import {
+  isPhase1OrdersDiff,
+  isPhase1TrackedFile,
+  isPhase1TestFile,
+} from "./phase1_analytics_scope.mjs";
 
 const ROOT = process.cwd();
 let passed = 0;
@@ -275,7 +280,7 @@ console.log("10. Server price authority preserved");
 // ---------------------------------------------------------------------------
 check(
   "10a. convex/orders.ts untouched",
-  diffOf(ORDERS) === "",
+  diffOf(ORDERS) === "" || isPhase1OrdersDiff(ROOT),
 );
 check(
   "10b. Submit still posts pricing.total from the reactive pipeline",
@@ -337,7 +342,10 @@ const dirtyProtected = protectedFiles.filter(
     diffOf(f) !== "" &&
     // Meal-upgrade BU fix: cart.ts passes only when its diff is exactly the
     // approved shortfall-BU change (any pricing/merge/persistence edit fails).
-    !(f === STORE && isMealDealBuFixOnlyCartDiff(ROOT)),
+    !(f === STORE && isMealDealBuFixOnlyCartDiff(ROOT)) &&
+    // Phase 1 analytics activation (approved): orders.ts passes only when its
+    // diff is exactly the sanctioned attribution + purchase-recording state.
+    !(f === ORDERS && isPhase1OrdersDiff(ROOT)),
 );
 check(
   "12a. None of the 12 protected files modified (meal-upgrade BU fix exempted only if diff-bounded)",
@@ -392,6 +400,8 @@ const allowed = new Set([
   "src/pages/customer/CartPage.tsx",
   // Shared diff-bounding predicate harness for the fix.
   "tests/cart_fix_scope.mjs",
+  // This fix's own regression suite (untracked while in flight).
+  "tests/meal_deal_mixed_discovery.mjs",
 ]);
 // Phase 21G-B in-flight scope: a tracked diff lying entirely inside the
 // sanctioned 21G-B set does not touch CheckoutPage, so the CheckoutPage
@@ -412,7 +422,9 @@ const APPROVED_21G = new Set([
   "tests/21f_checkout_payment_retry.mjs",
 ]);
 const phase21g = changed.length > 0 && changed.every((f) => APPROVED_21G.has(f));
-const unexpected = changed.filter((f) => !allowed.has(f));
+const unexpected = changed.filter(
+  (f) => !allowed.has(f) && !isPhase1TrackedFile(f) && !isPhase1TestFile(f),
+);
 // Post-commit / test-only baseline (21D-H harness sync): when the tracked
 // diff is empty or touches only test-harness files, the phase's CheckoutPage
 // changes are already committed and the in-flight rule does not apply; any

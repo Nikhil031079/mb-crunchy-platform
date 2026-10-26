@@ -6,19 +6,28 @@
 // BU, via buildMealDealShortfallLine). Suites pinning cart.ts as
 // "unmodified" use it so the approved, diff-bounded change passes while
 // ANY other cart.ts modification still fails. Clean tree passes unchanged.
+// Phase 1 analytics activation (approved): cart.ts also legitimately carries
+// the fire-and-forget add_to_cart event wiring. That sanctioned, exact-line
+// change is accepted via isPhase1CartDiff (src/utils/analytics). The union
+// still rejects any pricing, merge, persistence, reconciliation, or other
+// unrecognized cart edit.
 //
-// (2) isMealDealDiscoveryFixOnlyDiff(): the approved mixed-cart discovery
-// fix evaluates detection per distinct cart BU (pure helpers in
-// mealDealMatching.ts, multi-BU hook input, CartPage rewiring). Suites
-// pinning use-meal-deals.ts / CartPage.tsx as "unmodified" use it so the
-// approved, marker-and-token-bounded change passes while ANY pricing,
+// (2) isMealDealDiscoveryFixOnlyDiff(root, baseRef = "HEAD"): the approved
+// mixed-cart discovery fix evaluates detection per distinct cart BU (pure
+// helpers in mealDealMatching.ts, multi-BU hook input, CartPage rewiring).
+// Suites pinning use-meal-deals.ts / CartPage.tsx as "unmodified" use it so
+// the approved, marker-and-token-bounded change passes while ANY pricing,
 // savings, persistence, grouping, routing, variant-editing, checkout,
 // payment, shipping, inventory, loyalty, or coupon edit still fails.
+// baseRef selects the diff base: "HEAD" for in-flight working-tree review,
+// a baseline commit for guards spanning committed history (so the same
+// approved change passes both before AND after it is committed).
 //
 // Plain-Node convention (no test runner installed).
 // ============================================================================
 
 import { execSync } from "node:child_process";
+import { isPhase1CartDiff } from "./phase1_analytics_scope.mjs";
 
 const CART_PATH = "src/stores/cart.ts";
 
@@ -85,10 +94,10 @@ const FORBIDDEN_TOKENS = [
   "consumedQuantities",
 ];
 
-function diffLinesForFile(root, file) {
+function diffLinesForFile(root, file, baseRef = "HEAD") {
   let out;
   try {
-    out = execSync(`git diff -U0 HEAD -- "${file}"`, {
+    out = execSync(`git diff -U0 ${baseRef} -- "${file}"`, {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -179,10 +188,10 @@ const DISCOVERY_FORBIDDEN_IN_ADDED = [
   "persist",
 ];
 
-export function isMealDealDiscoveryFixOnlyDiff(root) {
+export function isMealDealDiscoveryFixOnlyDiff(root, baseRef = "HEAD") {
   let sawFix = false;
   for (const file of DISCOVERY_FILES) {
-    const d = diffLinesForFile(root, file);
+    const d = diffLinesForFile(root, file, baseRef);
     if (!d) return false;
     if (d.added.length === 0 && d.removed.length === 0) continue;
     sawFix = true;
@@ -200,10 +209,10 @@ export function isMealDealDiscoveryFixOnlyDiff(root) {
 }
 
 /**
- * True when src/stores/cart.ts is untouched, or its working-tree diff is
- * exactly the approved meal-upgrade BU fix and nothing else.
+ * True when src/stores/cart.ts is untouched, or its diff is exactly the
+ * approved meal-upgrade BU fix (and nothing else).
  */
-export function isMealDealBuFixOnlyCartDiff(root) {
+function mealDealBuFixOnlyCartDiff(root) {
   const d = cartFixDiffLines(root);
   if (!d) return false;
   if (d.added.length === 0 && d.removed.length === 0) return true;
@@ -219,4 +228,13 @@ export function isMealDealBuFixOnlyCartDiff(root) {
     d.added.every((l) => ALLOWED_ADDED.has(l)) &&
     d.removed.every((l) => ALLOWED_REMOVED.has(l))
   );
+}
+
+/**
+ * True when src/stores/cart.ts is untouched, or its diff is exactly one of the
+ * sanctioned changes: the approved meal-upgrade BU fix, or the approved
+ * Phase 1 analytics add_to_cart wiring. Any other cart.ts edit fails.
+ */
+export function isMealDealBuFixOnlyCartDiff(root) {
+  return mealDealBuFixOnlyCartDiff(root) || isPhase1CartDiff(root);
 }
