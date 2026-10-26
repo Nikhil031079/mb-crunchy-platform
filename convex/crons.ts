@@ -22,4 +22,16 @@ crons.interval(
   internal.maintenance.cleanupExpiredReservationsWithRazorpayCheck,
 );
 
+// Recovery for order-level purchase analytics (Phase 1). Purchase events are
+// recorded immediately after payment finalization via the scheduler; if that
+// run fails, the order's marker stays "pending". This sweep retries those
+// orders so a transient analytics failure never loses a purchase event.
+// Idempotent — orders already marked "recorded" are never selected.
+crons.interval(
+  "recover-purchase-analytics",
+  { minutes: 30 },
+  internal.analytics.recoverPendingPurchaseEvents,
+  {},
+);
+
 export default crons;

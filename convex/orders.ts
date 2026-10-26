@@ -34,6 +34,22 @@ import { executeBookingWorkflow } from "./courier/bookingWorkflow";
 // in tax, delivery fee, and total calculations.
 const PRICE_TOLERANCE = 0.02;
 
+// Marketing attribution values are bounded and sanitized server-side. Invalid
+// values are dropped (never thrown) so attribution can never block checkout.
+const UTM_VALUE_MAX_LENGTH = 120;
+
+function normalizeUtmValue(value: string | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  if (trimmed.length > UTM_VALUE_MAX_LENGTH) return undefined;
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return undefined;
+  }
+  return trimmed;
+}
+
 // ============================================================================
 // Internal Queries & Mutations (for Razorpay integration)
 // ============================================================================
@@ -79,6 +95,10 @@ export const finalizePaidOrder = internalMutation({
     const patchFields: Record<string, unknown> = {
       paymentStatus: "paid",
       razorpayPaymentId: args.razorpayPaymentId,
+      // Analytics (Phase 1): mark the order for order-level purchase-event
+      // recording. Set atomically with the payment transition so a paid order
+      // is always discoverable by the recovery sweep.
+      purchaseAnalyticsState: "pending",
       updatedAt: now,
     };
 
@@ -114,6 +134,22 @@ export const finalizePaidOrder = internalMutation({
     }
 
     await ctx.db.patch(args.orderId, patchFields);
+
+    // Analytics (Phase 1): record the order-level purchase event. Scheduled as
+    // a separate mutation so an analytics failure can never roll back or block
+    // payment finalization. The order's purchaseAnalyticsState marker makes the
+    // recording idempotent; the recovery cron retries any order left "pending".
+    try {
+      await ctx.scheduler.runAfter(0, internal.analytics.recordOrderPurchase, {
+        orderId: args.orderId,
+      });
+    } catch (err) {
+      console.error(
+        "[orders] Failed to schedule purchase analytics for order",
+        args.orderId,
+        err,
+      );
+    }
 
     // --- Outside-area order finalization ---
     // For outside-area orders with accepted quote, inventory reservation,
@@ -843,6 +879,14 @@ export const create = mutation({
     offerCode: v.optional(v.string()),
     paymentMethod: v.optional(v.string()),
     idempotencyKey: v.optional(v.string()),
+    // Marketing attribution (Phase 1) — optional, informational only. Never
+    // participates in pricing, payment, inventory or authorization decisions.
+    utmSource: v.optional(v.string()),
+    utmMedium: v.optional(v.string()),
+    utmCampaign: v.optional(v.string()),
+    utmTerm: v.optional(v.string()),
+    utmContent: v.optional(v.string()),
+    gclid: v.optional(v.string()),
     loyaltyPointsToRedeem: v.optional(v.number()),
     mealDealIds: v.optional(v.array(v.string())),
     mealDealDiscount: v.optional(v.number()),
@@ -1344,6 +1388,12 @@ export const create = mutation({
       offerCode: args.offerCode,
       loyaltyPointsToRedeem: storedLoyaltyPoints,
       idempotencyKey: args.idempotencyKey,
+      utmSource: normalizeUtmValue(args.utmSource),
+      utmMedium: normalizeUtmValue(args.utmMedium),
+      utmCampaign: normalizeUtmValue(args.utmCampaign),
+      utmTerm: normalizeUtmValue(args.utmTerm),
+      utmContent: normalizeUtmValue(args.utmContent),
+      gclid: normalizeUtmValue(args.gclid),
       shippingZoneId: shippingSnapshot?.shippingZoneId,
       shippingZoneName: shippingSnapshot?.shippingZoneName,
       shippingActualWeightGrams: shippingSnapshot?.shippingActualWeightGrams,

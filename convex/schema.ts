@@ -479,6 +479,22 @@ const orders = defineTable({
   offerCode: v.optional(v.string()),
   loyaltyPointsToRedeem: v.optional(v.number()),
   idempotencyKey: v.optional(v.string()),
+  // Marketing attribution (Phase 1) — first-touch campaign parameters captured
+  // on the landing page and passed through checkout. Purely informational:
+  // never used for pricing, payment, inventory or authorization decisions.
+  utmSource: v.optional(v.string()),
+  utmMedium: v.optional(v.string()),
+  utmCampaign: v.optional(v.string()),
+  utmTerm: v.optional(v.string()),
+  utmContent: v.optional(v.string()),
+  gclid: v.optional(v.string()),
+  // Analytics (Phase 1) — order-level purchase-event recording state. Set to
+  // "pending" atomically with payment finalization, then "recorded" once the
+  // purchase event is written. Undefined for orders created before this
+  // feature. The recovery cron retries any order left "pending".
+  purchaseAnalyticsState: v.optional(
+    v.union(v.literal("pending"), v.literal("recorded"))
+  ),
   // Shipping snapshot (26D-2) — frozen at order creation, immutable.
   shippingZoneId: v.optional(v.id("shippingZones")),
   shippingZoneName: v.optional(v.string()),
@@ -497,7 +513,8 @@ const orders = defineTable({
   .index("by_phone", ["customerPhone"])
   .index("by_idempotency_key", ["idempotencyKey"])
   .index("by_razorpayOrderId", ["razorpayOrderId"])
-  .index("by_razorpayPaymentId", ["razorpayPaymentId"]);
+  .index("by_razorpayPaymentId", ["razorpayPaymentId"])
+  .index("by_purchase_analytics_state", ["purchaseAnalyticsState"]);
 
 // ============================================================================
 // ORDER ACTIVITIES (Audit timeline for the order lifecycle)

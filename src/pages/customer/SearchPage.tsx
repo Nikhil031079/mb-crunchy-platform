@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSearchParams, useNavigate, Link } from "react-router";
 import { useQuery } from "convex/react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -21,6 +21,7 @@ import {
 import { api } from "@convex/_generated/api";
 
 import { formatCurrency, debounce } from "@/utils";
+import { trackEvent, normalizeSearchQuery } from "@/utils/analytics";
 import { SITE_NAME } from "@/constants";
 import { useRecentlyViewed } from "@/hooks/use-recently-viewed";
 
@@ -321,6 +322,12 @@ export default function SearchPage({ businessUnitSlug }: SearchPageProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
+  // Analytics (Phase 1) — the search page is global and spans business units.
+  // Search events are attributed to the primary (first active) BU so the event
+  // stays within a single BU for reporting integrity. Populated once active BUs
+  // resolve.
+  const analyticsBuIdRef = useRef<string | null>(null);
+
   const queryParam = searchParams.get("q") ?? "";
   const [searchInput, setSearchInput] = useState(queryParam);
   const [debouncedQuery, setDebouncedQuery] = useState(queryParam);
@@ -371,6 +378,18 @@ export default function SearchPage({ businessUnitSlug }: SearchPageProps) {
     if (trimmed) {
       saveRecentSearch(trimmed);
       setRecentSearches(getRecentSearches());
+
+      // Analytics (Phase 1) — explicit search only (Enter / suggestion click).
+      // Minimal metadata: the bounded query string, no customer identity.
+      const analyticsBuId = analyticsBuIdRef.current;
+      const normalizedQuery = normalizeSearchQuery(trimmed);
+      if (analyticsBuId && normalizedQuery) {
+        trackEvent({
+          businessUnitId: analyticsBuId,
+          eventType: "search",
+          metadata: { query: normalizedQuery },
+        });
+      }
     }
   }, []);
 
@@ -411,6 +430,10 @@ export default function SearchPage({ businessUnitSlug }: SearchPageProps) {
 
   const activeBUs = useQuery(api.businessUnits.getActive) as BusinessUnit[] | undefined;
   const buIds = useMemo(() => (activeBUs ?? []).map((bu) => bu._id), [activeBUs]);
+
+  useEffect(() => {
+    analyticsBuIdRef.current = buIds[0] ?? null;
+  }, [buIds]);
 
   // Categories for the idle "Popular Categories" suggestion panel
   const isSearching = debouncedQuery.trim().length > 0;

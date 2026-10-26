@@ -30,6 +30,7 @@ import { SITE_NAME } from "@/constants";
 import { cn } from "@/lib/utils";
 import { formatCurrency, calculateDiscount } from "@/utils";
 import { isStoreCurrentlyOpen, getNextOpenTime } from "@/utils/store-hours";
+import { trackEvent } from "@/utils/analytics";
 import {
   getActiveVariants,
   getDefaultVariant,
@@ -448,6 +449,23 @@ export default function ProductPage() {
       });
     }
   }, [catalogItem, businessUnit, recordView]);
+
+  // Analytics (Phase 1) — one "view" event per catalog item. Keyed on the
+  // resolved item id so catalog re-renders (stock refresh, etc.) do not inflate
+  // view counts. Fire-and-forget; never blocks the page.
+  const trackedViewItemIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const itemId = catalogItem?._id;
+    const buId = businessUnit?._id;
+    if (!itemId || !buId) return;
+    if (trackedViewItemIdRef.current === itemId) return;
+    trackedViewItemIdRef.current = itemId;
+    trackEvent({
+      businessUnitId: buId,
+      eventType: "view",
+      catalogItemId: itemId,
+    });
+  }, [catalogItem?._id, businessUnit?._id]);
 
   // Browsing preference (BU personalization on the homepage)
   const { setPreference } = useBrowsingPreference();

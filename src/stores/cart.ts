@@ -7,6 +7,7 @@ import type { CartItem, CartState, CartAppliedMealDeal, EnrichedMealDeal } from 
 import { STORAGE_KEYS } from "@/constants";
 import { isCatalogItemId, safeJsonParse } from "@/utils";
 import { buildMealDealShortfallLine } from "@/utils/mealDealLines";
+import { trackEvent } from "@/utils/analytics";
 import { convexClient } from "@/lib/convex";
 
 // ============================================================================
@@ -903,6 +904,15 @@ export function useCart() {
         total: computeTotal(subtotal, prev.discount, prev.deliveryFee, prev.tax, prev.mealDealSavings),
         mealDealSavings: computeMealDealSavings(prev.appliedMealDeals),
       };
+    });
+
+    // Analytics (Phase 1) — best-effort, fire-and-forget. A failed event can
+    // never affect the cart, which has already been updated above.
+    trackEvent({
+      businessUnitId: item.businessUnitId,
+      eventType: "add_to_cart",
+      catalogItemId: item.catalogItemId,
+      metadata: { quantity: item.quantity },
     });
 
     return true;

@@ -4,6 +4,8 @@
 
 import { v } from "convex/values";
 import { query, mutation, internalMutation } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
 import { requireAdminRole } from "./utils/adminAuth";
 
 // ============================================================================
@@ -355,5 +357,122 @@ export const getMostViewed = query({
       .map(([catalogItemId, count]) => ({ catalogItemId, count }));
 
     return sorted;
+  },
+});
+
+// ============================================================================
+// Purchase Event Recording (Phase 1)
+//
+// Order-level `purchase` events are written server-side only, never from the
+// client. Recording is isolated from payment finalization: the caller
+// (orders.finalizePaidOrder) schedules this via ctx.scheduler, so a failure
+// here can never roll back or block a payment.
+//
+// Idempotency + recovery: an order carries a `purchaseAnalyticsState` marker
+// ("pending" → "recorded"). A paid order left "pending" (e.g. the scheduled
+// run failed) is retried by the recovery cron until it is recorded exactly
+// once.
+// ============================================================================
+
+const PURCHASE_ANALYTICS_PENDING = "pending";
+const PURCHASE_ANALYTICS_RECORDED = "recorded";
+
+/**
+ * Build the minimal, non-identifying metadata for an order purchase event.
+ * Deliberately excludes all customer-identifying data (name, phone, email,
+ * address); only order aggregates and campaign attribution are attached.
+ */
+function buildPurchaseMetadata(order: Doc<"orders">): Record<string, unknown> {
+  const metadata: Record<string, unknown> = {
+    orderNumber: order.orderNumber,
+    total: order.total,
+    itemCount: order.items.reduce((sum, item) => sum + item.quantity, 0),
+  };
+  if (order.utmSource) metadata.utmSource = order.utmSource;
+  if (order.utmMedium) metadata.utmMedium = order.utmMedium;
+  if (order.utmCampaign) metadata.utmCampaign = order.utmCampaign;
+  if (order.utmTerm) metadata.utmTerm = order.utmTerm;
+  if (order.utmContent) metadata.utmContent = order.utmContent;
+  if (order.gclid) metadata.gclid = order.gclid;
+  return metadata;
+}
+
+/**
+ * Insert the purchase event and flip the order marker to "recorded" in one
+ * transaction. If the insert throws, the marker is not flipped, so the order
+ * stays "pending" for the recovery path — no partial state, no lost events.
+ */
+async function recordPurchaseEventForOrder(
+  ctx: MutationCtx,
+  order: Doc<"orders">,
+): Promise<void> {
+  const metadata = buildPurchaseMetadata(order);
+  validateAnalyticsMetadata(metadata);
+
+  await ctx.db.insert("analyticsEvents", {
+    businessUnitId: order.businessUnitId,
+    eventType: "purchase",
+    metadata,
+    createdAt: Date.now(),
+  });
+
+  await ctx.db.patch(order._id, {
+    purchaseAnalyticsState: PURCHASE_ANALYTICS_RECORDED,
+  });
+}
+
+/**
+ * Record the order-level purchase event for a paid order. Idempotent: a
+ * already-recorded order is a no-op, and only paid/refunded orders qualify.
+ * Scheduled by orders.finalizePaidOrder; also used by the recovery cron.
+ */
+export const recordOrderPurchase = internalMutation({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, args) => {
+    const order = await ctx.db.get(args.orderId);
+    if (!order) return;
+    if (order.deletedAt) return;
+    if (order.purchaseAnalyticsState === PURCHASE_ANALYTICS_RECORDED) return;
+    if (
+      order.paymentStatus !== "paid" &&
+      order.paymentStatus !== "refunded"
+    ) {
+      return;
+    }
+    await recordPurchaseEventForOrder(ctx, order);
+  },
+});
+
+/**
+ * Recovery sweep: find paid orders whose purchase event is still "pending"
+ * and record them. Bounded per run; idempotent (recorded orders are not
+ * selected). Invoked by the purchase-analytics recovery cron.
+ */
+export const recoverPendingPurchaseEvents = internalMutation({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const requested = args.limit ?? 50;
+    const limit = Math.max(1, Math.min(requested, 200));
+
+    const pending = await ctx.db
+      .query("orders")
+      .withIndex("by_purchase_analytics_state", (q) =>
+        q.eq("purchaseAnalyticsState", PURCHASE_ANALYTICS_PENDING)
+      )
+      .take(limit);
+
+    let recovered = 0;
+    for (const order of pending) {
+      if (order.deletedAt) continue;
+      if (
+        order.paymentStatus !== "paid" &&
+        order.paymentStatus !== "refunded"
+      ) {
+        continue;
+      }
+      await recordPurchaseEventForOrder(ctx, order);
+      recovered++;
+    }
+    return recovered;
   },
 });
