@@ -406,7 +406,7 @@ const allowed = new Set([
   "src/pages/customer/CartPage.tsx",
   // Shared diff-bounding predicate harness for the fix.
   "tests/cart_fix_scope.mjs",
-  // This fix's own regression suite (untracked while in flight).
+  // This fix's own regression suite.
   "tests/meal_deal_mixed_discovery.mjs",
 ]);
 const unexpected = changed.filter(

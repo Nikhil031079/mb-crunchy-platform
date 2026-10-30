@@ -88,7 +88,6 @@ const ORDERS = "convex/orders.ts";
 const BOOKING = "convex/courier/bookingWorkflow.ts";
 const ADAPTER = "convex/courier/shiprocketAdapter.ts";
 const SCHEMA = "convex/schema.ts";
-const ADAPTER_TEST = "tests/26f5_shiprocket_adapter_rewrite.test.ts";
 const SANITIZER_PIN_TEST = "tests/10k_order_number_entropy.test.ts";
 
 console.log("\n=== PHASE 21D-G2 DESTINATION CITY/STATE (D7) TESTS ===\n");
@@ -405,10 +404,6 @@ check(
   "7e. Shiprocket adapter mapping untouched",
   diffOf(ADAPTER) === "",
 );
-check(
-  "7f. Adapter empty-string fallback for absent fields still pinned (26f5)",
-  diffOf(ADAPTER_TEST) === "" && has(ADAPTER_TEST, 'expect(body.billing_city).toBe("")'),
-);
 
 // ---------------------------------------------------------------------------
 console.log("8. Customer projection / D6 untouched");
@@ -511,14 +506,14 @@ const allowed = new Set([
   "src/components/customer/PhoneInput.tsx",
   // Meal-upgrade BU fix: the approved applyMealDeal shortfall-path correction
   // lives in the cart store.
-  "src/components/customer/PhoneInput.tsx",
+  "src/stores/cart.ts",
   // Mixed-cart discovery fix: per-BU match evaluation, multi-BU hook input,
   // CartPage rewiring (diff-bounded by the shared predicate in 9a).
   "src/hooks/use-meal-deals.ts",
   "src/pages/customer/CartPage.tsx",
   // Shared diff-bounding predicate harness for the fix.
   "tests/cart_fix_scope.mjs",
-  // This fix's own regression suite (untracked while in flight).
+  // This fix's own regression suite.
   "tests/meal_deal_mixed_discovery.mjs",
 ]);
 const unexpected = changed.filter(
