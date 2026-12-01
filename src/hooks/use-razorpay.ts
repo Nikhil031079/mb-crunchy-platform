@@ -1,4 +1,3 @@
-import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 
 // ============================================================================
@@ -14,7 +13,34 @@ import type { Id } from "../../convex/_generated/dataModel";
 // Key ID and the server-created Order ID.
 // ============================================================================
 
-const RAZORPAY_KEY_ID = import.meta.env.VITE_RAZORPAY_KEY_ID as string | undefined;
+let checkoutScript: Promise<void> | undefined;
+
+function loadCheckoutScript(): Promise<void> {
+  if (window.Razorpay) return Promise.resolve();
+  checkoutScript ??= new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    const fail = () => {
+      script.remove();
+      reject(new Error("Payment gateway could not load. Please try again."));
+    };
+    const timeout = window.setTimeout(fail, 12_000);
+    script.onload = () => {
+      window.clearTimeout(timeout);
+      if (window.Razorpay) resolve();
+      else fail();
+    };
+    script.onerror = () => {
+      window.clearTimeout(timeout);
+      fail();
+    };
+    document.head.append(script);
+  }).catch((error) => {
+    checkoutScript = undefined;
+    throw error;
+  });
+  return checkoutScript;
+}
 
 interface RazorpayCheckoutArgs {
   /** MB Crunchy order ID (created before Razorpay checkout opens). */
@@ -53,25 +79,18 @@ export interface RazorpayCheckoutResult {
 export async function openRazorpayCheckout(
   args: RazorpayCheckoutArgs
 ): Promise<RazorpayCheckoutResult> {
-  // --- Guards ---
-  if (!RAZORPAY_KEY_ID) {
-    return { success: false, error: "Payment is not configured. Please contact support." };
-  }
-  if (typeof window.Razorpay === "undefined") {
-    return { success: false, error: "Payment gateway is loading. Please try again." };
-  }
-
   try {
+    await loadCheckoutScript();
     // Step 1: Create Razorpay Order (server-side).
     const amountInPaise = Math.round(args.amount * 100);
-    const { razorpayOrderId } = await args.createRazorpayOrder({
+    const { razorpayOrderId, keyId } = await args.createRazorpayOrder({
       orderId: args.orderId,
       amount: amountInPaise,
     });
 
     // Step 2: Open Razorpay Checkout (browser).
     const razorpayResponse = await openRazorpayModal({
-      keyId: RAZORPAY_KEY_ID,
+      keyId,
       orderId: razorpayOrderId,
       amount: amountInPaise,
       customerName: args.customerName,

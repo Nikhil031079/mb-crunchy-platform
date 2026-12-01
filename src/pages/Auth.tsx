@@ -86,17 +86,14 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
               Welcome
             </CardTitle>
             <CardDescription>
-              Continue as a guest or login to your account
+              Continue as a guest to browse and place an order.
             </CardDescription>
           </CardHeader>
 
           <CardContent className="space-y-3 p-5 sm:p-6">
             <div className="space-y-2">
-              <p className="text-center text-sm text-muted-foreground">
-                Continue as guest or login with phone number
-              </p>
               <p className="text-center text-xs text-muted-foreground/70">
-                Account features (saved addresses, order history) coming soon.
+                You can track an order with the phone number and order number from your confirmation.
               </p>
             </div>
 

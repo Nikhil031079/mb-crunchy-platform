@@ -57,3 +57,25 @@ describe("Cloudflare storefront middleware", () => {
     expect((await requestPage("/mb-kitchen/burgers")).status).toBe(200);
   });
 });
+
+it("serves WebP on existing catalog URLs with PNG fallback", async () => {
+  const fetch = vi.fn(async () => new Response("webp", {
+    headers: { "Content-Type": "image/webp" },
+  }));
+  const next = vi.fn(async () => new Response("png", {
+    headers: { "Content-Type": "image/png" },
+  }));
+  const image = (accept) => onRequest({
+    request: new Request("https://example.pages.dev/K-C08.png", { headers: { Accept: accept } }),
+    env: { ASSETS: { fetch } },
+    next,
+  });
+  const optimized = await image("image/avif,image/webp,*/*;q=0.8");
+  expect(optimized.headers.get("Content-Type")).toBe("image/webp");
+  expect(optimized.headers.get("Vary")).toBe("Accept");
+  expect(fetch.mock.calls[0][0].url).toBe("https://example.pages.dev/optimized/K-C08.webp");
+  expect(next).not.toHaveBeenCalled();
+  const original = await image("image/webp;q=0,image/png");
+  expect(original.headers.get("Content-Type")).toBe("image/png");
+  expect(original.headers.get("Vary")).toBe("Accept");
+});
