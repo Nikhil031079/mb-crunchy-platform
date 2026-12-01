@@ -6,7 +6,7 @@ import type { OrderRecord } from "./types";
 import { canBulkRefund, canCancel } from "./types";
 
 interface BulkOperationsBarProps {
-  selectedOrders: OrderRecord[];
+  selectedOrders: Pick<OrderRecord, "status" | "paymentStatus" | "orderType">[];
   matchingCount: number;
   allMatchingSelected: boolean;
   onSelectAllMatching: () => void;
