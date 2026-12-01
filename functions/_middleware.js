@@ -13,11 +13,10 @@ const appRoutes = new Set([
 ]);
 
 const securityHeaders = {
-  "Content-Security-Policy": [
+  "Content-Security-Policy": "base-uri 'self'; object-src 'none'; frame-ancestors 'self'",
+  // Observe third-party resource requirements before enforcing their allowlist.
+  "Content-Security-Policy-Report-Only": [
     "default-src 'self'",
-    "base-uri 'self'",
-    "object-src 'none'",
-    "frame-ancestors 'self'",
     "script-src 'self' https://*.razorpay.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' data: https://fonts.gstatic.com",

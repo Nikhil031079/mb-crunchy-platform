@@ -28,6 +28,7 @@ describe("Cloudflare storefront middleware", () => {
     const home = await requestPage("/");
     expect(home.status).toBe(200);
     expect(home.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'self'");
+    expect(home.headers.get("Content-Security-Policy-Report-Only")).toContain("https://*.razorpay.com");
     expect(home.headers.get("X-Frame-Options")).toBe("SAMEORIGIN");
     expect(home.headers.get("Strict-Transport-Security")).toBe("max-age=31536000");
     expect((await requestPage("/sitemap.xml", "application/xml")).status).toBe(200);
