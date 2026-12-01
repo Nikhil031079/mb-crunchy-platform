@@ -8,6 +8,7 @@
 // and the server-created Order ID.
 // ============================================================================
 
+import { randomUUID } from "node:crypto";
 import { v } from "convex/values";
 import { action, internalAction } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
@@ -58,61 +59,71 @@ export const createOrder = action({
   handler: async (ctx, args): Promise<{ razorpayOrderId: string; keyId: string }> => {
     const { keyId, keySecret } = getRazorpayCredentials();
 
-    // Fetch the MB Crunchy order to get the authoritative amount.
-    // This is a read-only query via the action's ctx — safe.
-    const order = await ctx.runQuery(internal.orders.getByIdInternal, {
-      orderId: args.orderId,
+    const claim = { orderId: args.orderId, claimId: randomUUID(), keyId };
+    const checkout = await ctx.runMutation(internal.orders.claimRazorpayOrder, {
+      ...claim,
+      amount: args.amount,
     });
-
-    if (!order) {
-      throw new Error("Order not found");
-    }
-
-    // Verify the amount matches the server-validated total.
-    const serverAmountInPaise = Math.round(order.total * 100);
-    if (serverAmountInPaise !== args.amount) {
-      throw new Error(
-        `Amount mismatch: expected ${serverAmountInPaise} paise, got ${args.amount} paise`
-      );
-    }
-
-    // Create Razorpay Order via REST API.
     const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
-    const response = await fetch(`${getRazorpayBaseUrl()}/orders`, {
-      method: "POST",
-      headers: {
-        "Authorization": `Basic ${auth}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        amount: serverAmountInPaise,
-        currency: "INR",
-        receipt: order.orderNumber,
-        notes: {
-          mbCrunchyOrderId: order._id,
-          orderNumber: order.orderNumber,
-        },
-      }),
-    });
-
-    if (!response.ok) {
-      const errorBody = await response.text();
-      console.error("[razorpay] createOrder failed:", response.status, errorBody);
-      throw new Error(`Razorpay order creation failed: ${response.status}`);
+    if (checkout.kind === "existing") {
+      if (checkout.verifyGatewayOrder) {
+        // Older links do not record their merchant account. Verify against the
+        // current account and price before displaying them in Checkout.
+        const response = await fetch(
+          `${getRazorpayBaseUrl()}/orders/${encodeURIComponent(checkout.razorpayOrderId)}`,
+          { headers: { Authorization: `Basic ${auth}` }, signal: AbortSignal.timeout(20_000) },
+        );
+        if (!response.ok) throw new Error("Could not verify this payment attempt. Contact support.");
+        const existing = await response.json();
+        if (existing.amount !== args.amount || existing.currency !== "INR" || existing.status === "paid") {
+          throw new Error("This payment attempt needs review. Contact support.");
+        }
+      }
+      return { razorpayOrderId: checkout.razorpayOrderId, keyId };
+    }
+    if (checkout.kind === "busy") {
+      throw new Error("Payment setup is already in progress. Please retry in a moment.");
     }
 
-    const razorpayOrder = await response.json();
+    try {
+      const response = await fetch(`${getRazorpayBaseUrl()}/orders`, {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${auth}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          amount: checkout.amount,
+          currency: "INR",
+          receipt: checkout.orderNumber,
+          notes: { mbCrunchyOrderId: args.orderId, orderNumber: checkout.orderNumber },
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) {
+        console.error("[razorpay] createOrder failed:", response.status);
+        throw new Error("The payment gateway could not start checkout. Please retry.");
+      }
+      const result = await response.json();
+      if (typeof result.id !== "string" || !result.id.startsWith("order_")) {
+        throw new Error("The payment gateway returned an invalid order. Please retry.");
+      }
 
-    // Store the Razorpay Order ID on the MB Crunchy order.
-    await ctx.runMutation(internal.orders.updateRazorpayOrderId, {
-      orderId: args.orderId,
-      razorpayOrderId: razorpayOrder.id,
-    });
-
-    return {
-      razorpayOrderId: razorpayOrder.id,
-      keyId,
-    };
+      // Checkout only receives a gateway order once the link is persisted.
+      await ctx.runMutation(internal.orders.updateRazorpayOrderId, {
+        ...claim,
+        razorpayOrderId: result.id,
+      });
+      return { razorpayOrderId: result.id, keyId };
+    } catch (error) {
+      try {
+        await ctx.runMutation(internal.orders.updateRazorpayOrderId, claim);
+      } catch {
+        // A retry can acquire the claim after its expiration if cleanup fails.
+        console.error("[razorpay] Failed to release payment setup claim.");
+      }
+      throw error;
+    }
   },
 });
 

@@ -42,17 +42,17 @@ export async function requireAdminSession(ctx: any, sessionToken: string) {
   const payload = await verifySessionToken(sessionToken);
   if (!payload) throw new Error("Invalid or expired session");
 
-  const session = await findSessionByToken(ctx, sessionToken);
+  const session = await findSessionByToken(ctx, sessionToken, {
+    upgradeLegacy: typeof ctx.db.patch === "function",
+  });
 
   if (!session) throw new Error("Session not found");
   if (session.expiresAt < Date.now()) {
-    await ctx.db.delete(session._id);
     throw new Error("Session expired");
   }
 
   const admin = await ctx.db.get(session.adminId);
   if (!admin || !admin.active) {
-    await ctx.db.delete(session._id);
     throw new Error("Admin not found or deactivated");
   }
 

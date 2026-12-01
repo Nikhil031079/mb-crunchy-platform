@@ -26,14 +26,8 @@ export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
   return result === 0;
 }
 
-// Base64 encode
-export function base64Encode(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
+export function encodeWebhookSignature(buffer: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 // ============================================================================
@@ -131,7 +125,7 @@ export const razorpayWebhook = httpAction(async (ctx, request) => {
     ["sign"]
   );
   const signatureBuffer = await crypto.subtle.sign("HMAC", key, encoder.encode(body));
-  const expectedSignature = base64Encode(signatureBuffer);
+  const expectedSignature = encodeWebhookSignature(signatureBuffer);
 
   if (!timingSafeEqual(
     encoder.encode(expectedSignature),

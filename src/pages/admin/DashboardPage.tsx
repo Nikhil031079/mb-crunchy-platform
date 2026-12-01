@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { useQuery } from "convex/react";
 import { motion } from "framer-motion";
 import { api } from "@convex/_generated/api";
@@ -9,8 +8,6 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { formatCurrency, formatDate } from "@/utils";
-import { computeRevenueMetrics, isPaid as isPaidRevenueOrder } from "@/lib/finance";
-import type { Order, InventoryItem, Customer } from "@/types";
 import { useAdminAuth } from "@/hooks/use-admin-auth";
 import {
   TrendingUp,
@@ -26,8 +23,6 @@ import {
   Trophy,
   ChefHat,
 } from "lucide-react";
-
-const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const STATUS_CONFIG: Record<
   string,
@@ -61,142 +56,14 @@ function SkeletonCard() {
 export default function DashboardPage() {
   const { getSessionToken } = useAdminAuth();
   const token = getSessionToken();
-  const orders = useQuery(api.orders.getAll, token ? { sessionToken: token } : "skip");
-  const products = useQuery(api.products.getAll, token ? { sessionToken: token } : "skip");
-  const customers = useQuery(api.customers.getAll, token ? { sessionToken: token } : "skip");
-  const inventory = useQuery(api.inventory.getAll, token ? { sessionToken: token } : "skip");
-
-  const isLoading = orders === undefined || products === undefined || customers === undefined;
-
-  const stats = useMemo(() => {
-    if (!orders || !products || !customers || !inventory) return null;
-
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const yesterdayStart = todayStart - 86400000;
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-
-    const todayOrders = orders.filter((o: Order) => o.createdAt >= todayStart);
-    const yesterdayOrders = orders.filter(
-      (o: Order) => o.createdAt >= yesterdayStart && o.createdAt < todayStart,
-    );
-
-    // Revenue = PAID money only. Unpaid reservations are reported separately as
-    // pending collection and never counted as revenue.
-    const todayMetrics = computeRevenueMetrics(todayOrders);
-    const yesterdayMetrics = computeRevenueMetrics(yesterdayOrders);
-    const todayRevenue = todayMetrics.paidRevenue;
-    const yesterdayRevenue = yesterdayMetrics.paidRevenue;
-
-    const revenueChange =
-      yesterdayRevenue > 0
-        ? ((todayRevenue - yesterdayRevenue) / yesterdayRevenue) * 100
-        : todayRevenue > 0
-          ? 100
-          : 0;
-
-    const newCustomersThisMonth = customers.filter(
-      (c: Customer) => c.createdAt >= monthStart,
-    ).length;
-
-    const lowStockCount = inventory.filter(
-      (inv: InventoryItem) =>
-        inv.lowStockAlert !== undefined && inv.stockQuantity <= inv.lowStockAlert,
-    ).length;
-
-    return {
-      todayRevenue,
-      revenueChange,
-      todayOrderCount: todayOrders.length,
-      totalOrders: orders.length,
-      totalCustomers: customers.length,
-      newCustomersThisMonth,
-      totalProducts: products.filter((p: { deletedAt?: number }) => !p.deletedAt).length,
-      lowStockCount,
-    };
-  }, [orders, products, customers, inventory]);
-
-  const dailyRevenue = useMemo(() => {
-    if (!orders) return [];
-
-    const now = new Date();
-    const days: { date: Date; label: string; revenue: number; orders: number }[] = [];
-
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-      const dayStart = d.getTime();
-      const dayEnd = dayStart + 86400000;
-      const dayOrders = orders.filter(
-        (o: Order) => o.createdAt >= dayStart && o.createdAt < dayEnd,
-      );
-      const metrics = computeRevenueMetrics(dayOrders);
-      days.push({
-        date: d,
-        label: DAY_NAMES[d.getDay()],
-        // Paid revenue only — pending/unpaid money is never charted as revenue.
-        revenue: metrics.paidRevenue,
-        orders: dayOrders.length,
-      });
-    }
-    return days;
-  }, [orders]);
-
-  const orderStatusCounts = useMemo(() => {
-    if (!orders) return [];
-    const counts: Record<string, number> = {};
-    for (const o of orders) {
-      counts[o.status] = (counts[o.status] ?? 0) + 1;
-    }
-    const total = orders.length;
-    return Object.entries(STATUS_CONFIG)
-      .filter(([key]) => counts[key] > 0)
-      .map(([key, config]) => ({
-        status: key,
-        ...config,
-        count: counts[key],
-        percent: total > 0 ? Math.round((counts[key] / total) * 100) : 0,
-      }));
-  }, [orders]);
-
-  const bestSellers = useMemo(() => {
-    if (!orders) return [];
-    const productCounts: Record<string, { name: string; count: number; revenue: number }> = {};
-    for (const o of orders) {
-      // Best sellers reflect PAID demand — unpaid/cancelled/refunded orders are
-      // excluded so the value column never overstates money collected.
-      if (!isPaidRevenueOrder(o)) continue;
-      for (const item of o.items ?? []) {
-        if (!productCounts[item.name]) {
-          productCounts[item.name] = { name: item.name, count: 0, revenue: 0 };
-        }
-        productCounts[item.name].count += item.quantity;
-        productCounts[item.name].revenue += item.unitPrice * item.quantity;
-      }
-    }
-    return Object.values(productCounts)
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5);
-  }, [orders]);
-
-  const lowStockItems = useMemo(() => {
-    if (!inventory) return [];
-    return inventory
-      .filter(
-        (inv: InventoryItem) =>
-          inv.lowStockAlert !== undefined && inv.stockQuantity <= inv.lowStockAlert,
-      )
-      .slice(0, 5);
-  }, [inventory]);
-
-  const recentOrders = useMemo(() => {
-    if (!orders) return [];
-    return orders.slice(0, 10);
-  }, [orders]);
-
-  const maxDailyRevenue = useMemo(
-    () => Math.max(...dailyRevenue.map((d) => d.revenue), 1),
-    [dailyRevenue],
-  );
+  const overview = useQuery(api.dashboard.getOverview, token ? { sessionToken: token } : "skip");
+  const isLoading = overview === undefined;
+  const { stats, dailyRevenue = [], bestSellers = [], lowStockItems = [], recentOrders = [] } = overview ?? {};
+  const orderStatusCounts = Object.entries(STATUS_CONFIG).flatMap(([status, config]) => {
+    const count = overview?.statusCounts[status] ?? 0;
+    return count && stats ? [{ status, ...config, count, percent: Math.round(count / stats.totalOrders * 100) }] : [];
+  });
+  const maxDailyRevenue = Math.max(...dailyRevenue.map((day) => day.revenue), 1);
 
   return (
     <div>
@@ -298,7 +165,7 @@ export default function DashboardPage() {
                             transition={{ duration: 0.6, delay: i * 0.08 }}
                             className={cn(
                               "w-full max-w-10 rounded-t-md",
-                              day.label === DAY_NAMES[new Date().getDay()]
+                              i === dailyRevenue.length - 1
                                 ? "bg-primary"
                                 : "bg-primary/60",
                             )}

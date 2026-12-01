@@ -36,6 +36,7 @@ import type * as courier_shiprocketStatusMap from "../courier/shiprocketStatusMa
 import type * as courier_shiprocketWebhook from "../courier/shiprocketWebhook.js";
 import type * as crons from "../crons.js";
 import type * as customers from "../customers.js";
+import type * as dashboard from "../dashboard.js";
 import type * as deliveryPolicies from "../deliveryPolicies.js";
 import type * as deliveryZones from "../deliveryZones.js";
 import type * as geocode from "../geocode.js";
@@ -112,6 +113,7 @@ declare const fullApi: ApiFromModules<{
   "courier/shiprocketWebhook": typeof courier_shiprocketWebhook;
   crons: typeof crons;
   customers: typeof customers;
+  dashboard: typeof dashboard;
   deliveryPolicies: typeof deliveryPolicies;
   deliveryZones: typeof deliveryZones;
   geocode: typeof geocode;

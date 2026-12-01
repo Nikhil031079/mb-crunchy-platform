@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { ROUTES } from "@/constants";
 
@@ -24,27 +24,12 @@ export default function AdminForgotPasswordPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const adminInfo = useQuery(
-    api.adminAuth.getAdminByUsername,
-    username.trim() ? { username: username.trim() } : "skip",
-  );
-
   const handleUsernameSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
     if (!username.trim()) {
       setError("Please enter your username");
-      return;
-    }
-
-    if (!adminInfo) {
-      setError("Admin account not found");
-      return;
-    }
-
-    if (!adminInfo.hasRecoveryKey) {
-      setError("No recovery key is configured for this account");
       return;
     }
 
@@ -85,15 +70,19 @@ export default function AdminForgotPasswordPage() {
 
     setIsLoading(true);
     try {
-      await resetPasswordMutation({
+      const result = await resetPasswordMutation({
         username: username.trim(),
         recoveryKey: recoveryKey.trim().toUpperCase(),
         newPassword: newPassword,
       });
 
+      if (!result.token) {
+        setError("Password reset failed. Check your details or try again later.");
+        return;
+      }
       setStep("success");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Password reset failed. Check your recovery key.");
+    } catch {
+      setError("Password reset failed. Check your details or try again later.");
     } finally {
       setIsLoading(false);
     }
@@ -169,7 +158,7 @@ export default function AdminForgotPasswordPage() {
                   <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>
                 )}
                 <Button type="submit" className="w-full" disabled={!recoveryKey.trim()}>
-                  Verify Recovery Key
+                  Continue
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
                 <Button type="button" variant="ghost" className="w-full" onClick={() => { setStep("username"); setError(null); }}>
