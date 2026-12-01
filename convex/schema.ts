@@ -511,6 +511,7 @@ const orders = defineTable({
   deletedAt: v.optional(v.number()),
 })
   .index("by_business_unit", ["businessUnitId"])
+  .index("by_created_at", ["createdAt"])
   .index("by_order_number", ["orderNumber"])
   .index("by_customer", ["customerId"])
   .index("by_status", ["status"])

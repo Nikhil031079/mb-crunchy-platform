@@ -3,6 +3,7 @@
 // ============================================================================
 
 import { v } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
 import { query, mutation, internalQuery, internalMutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
@@ -471,6 +472,82 @@ export const getAll = query({
       .filter((q) => q.eq(q.field("deletedAt"), undefined))
       .order("desc")
       .collect();
+  },
+});
+
+export const getSalesReportPage = query({
+  args: {
+    sessionToken: v.string(),
+    start: v.number(),
+    end: v.number(),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, { sessionToken, start, end, paginationOpts }) => {
+    await requireAdminRole(ctx, sessionToken, ["superadmin", "admin"]);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      throw new Error("Invalid sales report date range");
+    }
+
+    const result = await ctx.db.query("orders")
+      .withIndex("by_created_at", (q) => q.gte("createdAt", start).lt("createdAt", end))
+      .filter((q) => q.eq(q.field("deletedAt"), undefined))
+      .order("desc")
+      .paginate({
+        ...paginationOpts,
+        numItems: Math.min(paginationOpts.numItems, 100),
+        maximumRowsRead: 500,
+        maximumBytesRead: 2_000_000,
+      });
+    return {
+      ...result,
+      page: result.page.map((order) => ({
+        _id: order._id,
+        orderNumber: order.orderNumber,
+        createdAt: order.createdAt,
+        businessUnitId: order.businessUnitId,
+        customerName: order.customerName,
+        customerPhone: order.customerPhone,
+        customerEmail: order.customerEmail,
+        orderType: order.orderType,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        paymentMethod: order.paymentMethod,
+        subtotal: order.subtotal,
+        discount: order.discount,
+        deliveryFee: order.deliveryFee,
+        tax: order.tax,
+        total: order.total,
+        items: (order.items ?? []).map(({ catalogItemId, name, quantity, unitPrice }) => ({
+          catalogItemId, name, quantity, unitPrice,
+        })),
+      })),
+    };
+  },
+});
+
+export const getInventoryReportMovement = query({
+  args: { sessionToken: v.string(), asOf: v.number() },
+  handler: async (ctx, { sessionToken, asOf }) => {
+    await requireAdminRole(ctx, sessionToken, ["superadmin", "admin"]);
+    if (!Number.isFinite(asOf)) throw new Error("Invalid inventory report date");
+    const start = asOf - 90 * 86_400_000;
+    const orders = ctx.db.query("orders")
+      .withIndex("by_created_at", (q) => q.gte("createdAt", start).lte("createdAt", asOf))
+      .filter((q) => q.and(
+        q.eq(q.field("deletedAt"), undefined),
+        q.eq(q.field("paymentStatus"), "paid"),
+        q.neq(q.field("status"), "cancelled"),
+        q.neq(q.field("status"), "refunded"),
+      ));
+
+    const sold = new Map<string, number>();
+    for await (const order of orders) {
+      for (const item of order.items ?? []) {
+        const key = `${item.catalogItemId}::${item.variantName}`;
+        sold.set(key, (sold.get(key) ?? 0) + item.quantity);
+      }
+    }
+    return [...sold];
   },
 });
 
