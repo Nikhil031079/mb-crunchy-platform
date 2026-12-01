@@ -204,39 +204,23 @@ function DefaultHeroContent({
 // ============================================================================
 
 function BannerSlide({ banner }: { banner: HeroBanner }) {
-  const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState(false);
 
   const hasImage = Boolean(banner.backgroundImage) && !imageError;
 
   return (
     <div className="relative h-full w-full">
-      {/* Background Image */}
       {hasImage ? (
-        <>
-          {!imageLoaded && <div className="absolute inset-0 animate-pulse bg-secondary" />}
-          {/* Desktop image */}
+        <picture className="absolute inset-0 bg-secondary">
+          {banner.mobileImage && <source media="(max-width: 767px)" srcSet={banner.mobileImage} />}
           <img
             src={banner.backgroundImage}
             alt={banner.title}
-            className={cn(
-              "hidden h-full w-full object-cover transition-opacity duration-700 md:block",
-              imageLoaded ? "opacity-100" : "opacity-0"
-            )}
-            onLoad={() => setImageLoaded(true)}
+            className="h-full w-full object-cover"
+            fetchPriority="high"
             onError={() => setImageError(true)}
           />
-          {/* Mobile image (falls back to desktop image) */}
-          <img
-            src={banner.mobileImage ?? banner.backgroundImage}
-            alt={banner.title}
-            className={cn(
-              "h-full w-full object-cover transition-opacity duration-700 md:hidden",
-              imageLoaded ? "opacity-100" : "opacity-0"
-            )}
-            loading="eager"
-          />
-        </>
+        </picture>
       ) : (
         <div
           className={cn(
@@ -370,7 +354,7 @@ export const HeroSection = memo(function HeroSection({
 
   // Auto-rotate banners
   useEffect(() => {
-    if (!hasBanners || isPaused) return;
+    if (!hasBanners || banners.length < 2 || isPaused) return;
     const timer = setInterval(() => {
       setCurrentSlide((prev) => (prev + 1) % banners.length);
     }, ROTATION_INTERVAL);
@@ -409,7 +393,7 @@ export const HeroSection = memo(function HeroSection({
       {/* Rotating Banners Mode */}
       {hasBanners ? (
         <>
-          <AnimatePresence mode="wait">
+          <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={currentSlide}
               initial={{ opacity: 0 }}
