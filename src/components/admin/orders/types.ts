@@ -148,11 +148,11 @@ export function getNextStatus(current: OrderStatus, orderType?: OrderType): Orde
   return forward[0] ?? null;
 }
 
-export function canCancel(order: OrderRecord): boolean {
+export function canCancel(order: Pick<OrderRecord, "status" | "orderType">): boolean {
   return getAllowedTransitions(order.status, order.orderType).includes("cancelled");
 }
 
-export function canBulkRefund(order: OrderRecord): boolean {
+export function canBulkRefund(order: Pick<OrderRecord, "status" | "paymentStatus">): boolean {
   return order.status === "delivered" && order.paymentStatus === "paid";
 }
 

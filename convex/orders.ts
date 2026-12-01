@@ -2,11 +2,11 @@
 // MB CRUNCHY - Orders Queries & Mutations
 // ============================================================================
 
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import { query, mutation, internalQuery, internalMutation } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { requireAdminSession, requireAdminRole } from "./utils/adminAuth";
 import { canReadCustomerData, sanitizeOrderForCustomer } from "./utils/customerAccess";
@@ -472,6 +472,173 @@ export const getAll = query({
       .filter((q) => q.eq(q.field("deletedAt"), undefined))
       .order("desc")
       .collect();
+  },
+});
+
+const adminOrderFilters = v.object({
+  query: v.string(),
+  status: v.string(),
+  paymentStatus: v.string(),
+  businessUnitId: v.string(),
+  orderType: v.string(),
+  from: v.optional(v.number()),
+  to: v.optional(v.number()),
+});
+const adminOrderSort = v.union(
+  v.literal("orderNumber"), v.literal("customerName"), v.literal("total"),
+  v.literal("status"), v.literal("orderType"), v.literal("itemCount"), v.literal("createdAt"),
+);
+const adminOrderDirection = v.union(v.literal("asc"), v.literal("desc"));
+const ADMIN_ORDER_PAGE_SIZE = 20;
+
+function adminOrderItemCount(order: Doc<"orders">) {
+  return (order.items ?? []).reduce((sum, item) => sum + item.quantity, 0);
+}
+
+async function matchingAdminOrders(ctx: QueryCtx, filters: Infer<typeof adminOrderFilters>) {
+  if ((filters.from !== undefined && !Number.isFinite(filters.from)) ||
+      (filters.to !== undefined && !Number.isFinite(filters.to))) {
+    throw new Error("Invalid order date range");
+  }
+
+  const search = filters.query.trim().toLowerCase();
+  const orders = await ctx.db.query("orders")
+    .withIndex("by_created_at", (q) => {
+      if (filters.from !== undefined && filters.to !== undefined) {
+        return q.gte("createdAt", filters.from).lte("createdAt", filters.to);
+      }
+      if (filters.from !== undefined) return q.gte("createdAt", filters.from);
+      if (filters.to !== undefined) return q.lte("createdAt", filters.to);
+      return q;
+    })
+    .order("desc")
+    .filter((q) => {
+      const conditions = [q.eq(q.field("deletedAt"), undefined)];
+      if (filters.status !== "all") conditions.push(q.eq(q.field("status"), filters.status));
+      if (filters.paymentStatus !== "all") conditions.push(q.eq(q.field("paymentStatus"), filters.paymentStatus));
+      if (filters.businessUnitId !== "all") conditions.push(q.eq(q.field("businessUnitId"), filters.businessUnitId));
+      if (filters.orderType !== "all") conditions.push(q.eq(q.field("orderType"), filters.orderType));
+      return q.and(...conditions);
+    })
+    .collect();
+
+  return search ? orders.filter((order) =>
+    [order.orderNumber, order.customerName, order.customerPhone]
+      .some((field) => field?.toLowerCase().includes(search))) : orders;
+}
+
+function sortAdminOrders(
+  orders: Doc<"orders">[],
+  key: Infer<typeof adminOrderSort>,
+  direction: Infer<typeof adminOrderDirection>,
+) {
+  if (key === "createdAt" && direction === "desc") return orders; // Index order already matches.
+  const value = (order: Doc<"orders">) => key === "itemCount" ? adminOrderItemCount(order) : order[key];
+  return orders.sort((a, b) => {
+    const aValue = value(a);
+    const bValue = value(b);
+    const comparison = typeof aValue === "number" && typeof bValue === "number"
+      ? aValue - bValue
+      : String(aValue).localeCompare(String(bValue));
+    return (direction === "asc" ? comparison : -comparison) || b._creationTime - a._creationTime ||
+      String(b._id).localeCompare(String(a._id));
+  });
+}
+
+export const getAdminOrderPage = query({
+  args: {
+    sessionToken: v.string(),
+    filters: adminOrderFilters,
+    sort: adminOrderSort,
+    direction: adminOrderDirection,
+    page: v.number(),
+    kitchen: v.boolean(),
+  },
+  handler: async (ctx, { sessionToken, filters, sort, direction, page, kitchen }) => {
+    await requireAdminRole(ctx, sessionToken, ["superadmin", "admin"]);
+    if (!Number.isSafeInteger(page) || page < 1) throw new Error("Invalid order page");
+
+    const orders = await matchingAdminOrders(ctx, filters);
+    const matchingCount = orders.length;
+    if (kitchen) {
+      const active = new Set(["awaiting_payment", "pending", "confirmed", "preparing", "ready"]);
+      return { rows: orders.filter((order) => active.has(order.status)), matchingCount, page: 1, pageCount: 1 };
+    }
+
+    const pageCount = Math.max(1, Math.ceil(matchingCount / ADMIN_ORDER_PAGE_SIZE));
+    const currentPage = Math.min(page, pageCount);
+    const start = (currentPage - 1) * ADMIN_ORDER_PAGE_SIZE;
+    const rows = sortAdminOrders(orders, sort, direction).slice(start, start + ADMIN_ORDER_PAGE_SIZE);
+    return { rows, matchingCount, page: currentPage, pageCount };
+  },
+});
+
+export const getAdminOrderSelection = query({
+  args: { sessionToken: v.string(), filters: adminOrderFilters },
+  handler: async (ctx, { sessionToken, filters }) => {
+    await requireAdminRole(ctx, sessionToken, ["superadmin", "admin"]);
+    return (await matchingAdminOrders(ctx, filters)).map(({ _id, status, paymentStatus, orderType }) =>
+      ({ id: _id, status, paymentStatus, orderType }));
+  },
+});
+
+export const getAdminOrderExport = query({
+  args: { sessionToken: v.string(), filters: adminOrderFilters, sort: adminOrderSort, direction: adminOrderDirection },
+  handler: async (ctx, { sessionToken, filters, sort, direction }) => {
+    await requireAdminRole(ctx, sessionToken, ["superadmin", "admin"]);
+    return sortAdminOrders(await matchingAdminOrders(ctx, filters), sort, direction).map((order) => ({
+      orderNumber: order.orderNumber,
+      createdAt: order.createdAt,
+      businessUnitId: order.businessUnitId,
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      customerEmail: order.customerEmail,
+      orderType: order.orderType,
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      itemCount: adminOrderItemCount(order),
+      subtotal: order.subtotal,
+      discount: order.discount,
+      deliveryFee: order.deliveryFee,
+      tax: order.tax,
+      total: order.total,
+    }));
+  },
+});
+
+export const getAdminOrderSummary = query({
+  args: { sessionToken: v.string(), today: v.number() },
+  handler: async (ctx, { sessionToken, today }) => {
+    await requireAdminRole(ctx, sessionToken, ["superadmin", "admin"]);
+    const summary = {
+      totalOrders: 0, pendingCount: 0, inProgressCount: 0, outForDeliveryCount: 0,
+      deliveredCount: 0, cancelledCount: 0, todayRevenue: 0, averageOrderValue: 0,
+    };
+    let todayPaise = 0;
+    let deliveredPaise = 0;
+    const orders = ctx.db.query("orders").filter((q) => q.eq(q.field("deletedAt"), undefined));
+    for await (const order of orders) {
+      summary.totalOrders++;
+      switch (order.status) {
+        case "pending": summary.pendingCount++; break;
+        case "confirmed":
+        case "preparing":
+        case "ready": summary.inProgressCount++; break;
+        case "out_for_delivery": summary.outForDeliveryCount++; break;
+        case "delivered":
+          summary.deliveredCount++;
+          deliveredPaise += Math.round(order.total * 100);
+          break;
+        case "cancelled":
+        case "refunded": summary.cancelledCount++; break;
+      }
+      if (order.createdAt >= today && order.paymentStatus === "paid") {
+        todayPaise += Math.round(order.total * 100);
+      }
+    }
+    summary.todayRevenue = todayPaise / 100;
+    summary.averageOrderValue = summary.deliveredCount > 0 ? deliveredPaise / summary.deliveredCount / 100 : 0;
+    return summary;
   },
 });
 

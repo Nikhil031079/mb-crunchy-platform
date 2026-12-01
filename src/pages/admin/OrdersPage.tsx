@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { AlertCircle, RefreshCw, ShoppingCart, LayoutGrid, Table2, Clock } from "lucide-react";
-import { useMutation, useQuery } from "convex/react";
+import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { toast } from "sonner";
@@ -29,6 +29,15 @@ import { downloadCSV } from "@/utils";
 import { useAdminAuth } from "@/hooks/use-admin-auth";
 
 const PAGE_SIZE = 20;
+type SelectedOrder = Pick<OrderRecord, "id" | "status" | "paymentStatus" | "orderType">;
+function selectionRecord({ id, status, paymentStatus, orderType }: OrderRecord): SelectedOrder {
+  return { id, status, paymentStatus, orderType };
+}
+
+const EMPTY_SUMMARY = {
+  totalOrders: 0, pendingCount: 0, inProgressCount: 0, outForDeliveryCount: 0,
+  deliveredCount: 0, cancelledCount: 0, todayRevenue: 0, averageOrderValue: 0,
+};
 const DEFAULT_FILTERS: OrderFilters = {
   query: "",
   status: "all",
@@ -296,14 +305,13 @@ export default function OrdersPage() {
   const navigate = useNavigate();
   const { getSessionToken } = useAdminAuth();
   const token = getSessionToken();
-  const allOrders = useQuery(api.orders.getAll, token ? { sessionToken: token } : "skip");
+  const convex = useConvex();
   const allBUs = useQuery(api.businessUnits.getAll);
   const updateStatus = useMutation(api.orders.updateStatus);
   const bulkUpdateStatus = useMutation(api.orderBulk.bulkUpdateStatus);
   const bulkCancel = useMutation(api.orderBulk.bulkCancel);
   const bulkRefund = useMutation(api.orderBulk.bulkRefund);
 
-  const isLoading = allOrders === undefined || allBUs === undefined;
   // 19C: `error` is the list-level load error (query failures). Mutation
   // failures use `actionError` so the list stays mounted.
   const [error, setError] = useState<string | null>(null);
@@ -322,7 +330,9 @@ export default function OrdersPage() {
   const [kitchenPendingId, setKitchenPendingId] = useState<string | null>(null);
 
   // --- Bulk selection ---
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selection, setSelection] = useState<Map<string, SelectedOrder>>(new Map());
+  const [isPreparingBulk, setIsPreparingBulk] = useState(false);
+  const [selectedMatches, setSelectedMatches] = useState<{ filters: OrderFilters; ids: string[] }>();
   const [bulkDialog, setBulkDialog] = useState<"status" | "cancel" | "refund" | null>(null);
   const [isBulkPending, setIsBulkPending] = useState(false);
 
@@ -335,98 +345,43 @@ export default function OrdersPage() {
 
   const buOptions = useMemo(() => (allBUs ?? []).map((bu) => ({ id: bu._id, name: bu.name })), [allBUs]);
 
-  // --- Enriched records ---
-  const records = useMemo(
-    () => (allOrders ?? []).map((doc) => enrichOrder(doc, buMap)),
-    [allOrders, buMap],
-  );
-
-  // --- Summary ---
-  const summary = useMemo(() => {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayMs = todayStart.getTime();
-
-    let totalOrders = 0;
-    let pendingCount = 0;
-    let inProgressCount = 0;
-    let outForDeliveryCount = 0;
-    let deliveredCount = 0;
-    let cancelledCount = 0;
-    let todayRevenue = 0;
-    let deliveredTotal = 0;
-
-    for (const r of records) {
-      totalOrders++;
-      if (r.status === "pending") pendingCount++;
-      if (["confirmed", "preparing", "ready"].includes(r.status)) inProgressCount++;
-      if (r.status === "out_for_delivery") outForDeliveryCount++;
-      if (r.status === "delivered") {
-        deliveredCount++;
-        deliveredTotal += r.total;
-      }
-      if (r.status === "cancelled" || r.status === "refunded") cancelledCount++;
-      if (r.createdAt >= todayMs) {
-        if (r.paymentStatus === "paid") todayRevenue += r.total;
-      }
+  const queryFilters = useMemo(() => ({
+    query: filters.query.trim(),
+    status: filters.status,
+    paymentStatus: filters.paymentStatus,
+    businessUnitId: filters.businessUnitId,
+    orderType: filters.orderType,
+    from: filters.dateRange?.from ? new Date(`${filters.dateRange.from}T00:00:00`).getTime() : undefined,
+    to: filters.dateRange?.to ? new Date(`${filters.dateRange.to}T23:59:59.999`).getTime() : undefined,
+  }), [filters]);
+  const today = new Date().setHours(0, 0, 0, 0);
+  const summary = useQuery(api.orders.getAdminOrderSummary, token ? { sessionToken: token, today } : "skip") ?? EMPTY_SUMMARY;
+  const orderPage = useQuery(api.orders.getAdminOrderPage, token ? {
+    sessionToken: token,
+    filters: queryFilters,
+    sort: sortKey,
+    direction: sortDirection,
+    page,
+    kitchen: viewMode === "kitchen",
+  } : "skip");
+  const isLoading = orderPage === undefined || allBUs === undefined;
+  const visible = useMemo(() => (orderPage?.rows ?? []).map((doc) => enrichOrder(doc, buMap)), [orderPage, buMap]);
+  const currentPage = orderPage?.page ?? page;
+  const pageCount = orderPage?.pageCount ?? 1;
+  const matchingCount = orderPage?.matchingCount ?? 0;
+  const selectedIds = useMemo(() => new Set(selection.keys()), [selection]);
+  const selectedOrders = useMemo(() => {
+    const relevant = new Map(selection);
+    for (const order of visible) {
+      if (relevant.has(order.id)) relevant.set(order.id, selectionRecord(order));
     }
-
-    const averageOrderValue = deliveredCount > 0 ? deliveredTotal / deliveredCount : 0;
-
-    return { totalOrders, pendingCount, inProgressCount, outForDeliveryCount, deliveredCount, cancelledCount, todayRevenue, averageOrderValue };
-  }, [records]);
-
-  // --- Filtering ---
-  const filtered = useMemo(() => {
-    const q = filters.query.trim().toLowerCase();
-    const fromMs = filters.dateRange?.from ? new Date(`${filters.dateRange.from}T00:00:00`).getTime() : null;
-    const toMs = filters.dateRange?.to ? new Date(`${filters.dateRange.to}T23:59:59.999`).getTime() : null;
-    return records.filter((r) => {
-      if (filters.status !== "all" && r.status !== filters.status) return false;
-      if (filters.paymentStatus !== "all" && r.paymentStatus !== filters.paymentStatus) return false;
-      if (filters.businessUnitId !== "all" && r.businessUnitId !== filters.businessUnitId) return false;
-      if (filters.orderType !== "all" && r.orderType !== filters.orderType) return false;
-      if (fromMs !== null && r.createdAt < fromMs) return false;
-      if (toMs !== null && r.createdAt > toMs) return false;
-      if (q) {
-        const matchesOrder = r.orderNumber.toLowerCase().includes(q);
-        const matchesName = r.customerName.toLowerCase().includes(q);
-        const matchesPhone = r.customerPhone.toLowerCase().includes(q);
-        if (!matchesOrder && !matchesName && !matchesPhone) return false;
-      }
-      return true;
-    });
-  }, [records, filters]);
-
-  // --- Sorting ---
-  const sorted = useMemo(() => {
-    return [...filtered].sort((a, b) => {
-      let aVal: string | number;
-      let bVal: string | number;
-      switch (sortKey) {
-        case "orderNumber": aVal = a.orderNumber; bVal = b.orderNumber; break;
-        case "customerName": aVal = a.customerName; bVal = b.customerName; break;
-        case "total": aVal = a.total; bVal = b.total; break;
-        case "status": aVal = a.status; bVal = b.status; break;
-        case "orderType": aVal = a.orderType; bVal = b.orderType; break;
-        case "itemCount": aVal = a.itemCount; bVal = b.itemCount; break;
-        case "createdAt": aVal = a.createdAt; bVal = b.createdAt; break;
-        default: aVal = a.createdAt; bVal = b.createdAt;
-      }
-      const cmp = typeof aVal === "number" && typeof bVal === "number"
-        ? aVal - bVal
-        : String(aVal).localeCompare(String(bVal));
-      return sortDirection === "asc" ? cmp : -cmp;
-    });
-  }, [filtered, sortKey, sortDirection]);
-
-  const pageCount = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const visible = sorted.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-
-  // --- Bulk selection derived state ---
-  const selectedOrders = useMemo(() => records.filter((r) => selectedIds.has(r.id)), [records, selectedIds]);
-  const allMatchingSelected = filtered.length > 0 && filtered.every((o) => selectedIds.has(o.id));
+    return [...relevant.values()];
+  }, [selection, visible]);
+  const visibleMatchesSelected = matchingCount === visible.length &&
+    visible.every((order) => selectedIds.has(order.id));
+  const loadedMatchesSelected = selectedMatches?.filters === filters &&
+    selectedMatches.ids.length === matchingCount && selectedMatches.ids.every((id) => selectedIds.has(id));
+  const allMatchingSelected = matchingCount > 0 && (visibleMatchesSelected || loadedMatchesSelected);
 
   // --- Handlers ---
   const resetPageAndSetFilters = (f: OrderFilters) => { setFilters(f); setPage(1); };
@@ -436,57 +391,79 @@ export default function OrdersPage() {
   };
 
   const toggleSelect = (orderId: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
+    const order = visible.find((record) => record.id === orderId);
+    if (!order) return;
+    setSelection((prev) => {
+      const next = new Map(prev);
       if (next.has(orderId)) next.delete(orderId);
-      else next.add(orderId);
+      else next.set(orderId, selectionRecord(order));
       return next;
     });
   };
 
   const toggleSelectAllVisible = () => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      const allSelected = visible.length > 0 && visible.every((o) => next.has(o.id));
-      for (const o of visible) {
-        if (allSelected) next.delete(o.id);
-        else next.add(o.id);
+    setSelection((prev) => {
+      const next = new Map(prev);
+      const allSelected = visible.length > 0 && visible.every((order) => next.has(order.id));
+      for (const order of visible) {
+        if (allSelected) next.delete(order.id);
+        else next.set(order.id, selectionRecord(order));
       }
       return next;
     });
   };
 
-  const selectAllMatching = () => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      for (const o of filtered) next.add(o.id);
-      return next;
-    });
+  const selectAllMatching = async () => {
+    if (!token) return;
+    setIsPreparingBulk(true);
+    try {
+      const matches = await convex.query(api.orders.getAdminOrderSelection, { sessionToken: token, filters: queryFilters });
+      setSelection((prev) => new Map([...prev, ...matches.map((order) => [order.id, order] as const)]));
+      setSelectedMatches({ filters, ids: matches.map((order) => order.id) });
+    } catch (err) {
+      setActionError({ title: "Could not select orders", message: err instanceof Error ? err.message : "Selection failed" });
+    } finally {
+      setIsPreparingBulk(false);
+    }
   };
 
-  const clearSelection = () => setSelectedIds(new Set());
+  const clearSelection = () => {
+    setSelection(new Map());
+    setSelectedMatches(undefined);
+  };
 
-  const exportOrdersCSV = () => {
-    const rows = sorted.map((o) => ({
-      "Order #": o.orderNumber,
-      "Date": new Date(o.createdAt).toLocaleString(),
-      "Business Unit": o.businessUnitName,
-      "Customer": o.customerName,
-      "Phone": o.customerPhone,
-      "Email": o.customerEmail ?? "",
-      "Type": o.orderType,
-      "Status": STATUS_LABELS[o.status],
-      "Payment": PAYMENT_STATUS_LABELS[o.paymentStatus],
-      "Items": o.itemCount,
-      "Subtotal": o.subtotal,
-      "Discount": o.discount,
-      "Delivery Fee": o.deliveryFee,
-      "Tax": o.tax,
-      "Total": o.total,
-    }));
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    downloadCSV(`orders-${stamp}.csv`, rows);
-    toast.success(`Exported ${rows.length} order${rows.length === 1 ? "" : "s"}`);
+  const exportOrdersCSV = async () => {
+    if (!token) return;
+    setIsPreparingBulk(true);
+    try {
+      const orders = await convex.query(api.orders.getAdminOrderExport, {
+        sessionToken: token, filters: queryFilters, sort: sortKey, direction: sortDirection,
+      });
+      const rows = orders.map((o) => ({
+        "Order #": o.orderNumber,
+        "Date": new Date(o.createdAt).toLocaleString(),
+        "Business Unit": buMap.get(o.businessUnitId) ?? "Unknown",
+        "Customer": o.customerName,
+        "Phone": o.customerPhone,
+        "Email": o.customerEmail ?? "",
+        "Type": o.orderType,
+        "Status": STATUS_LABELS[o.status],
+        "Payment": PAYMENT_STATUS_LABELS[o.paymentStatus],
+        "Items": o.itemCount,
+        "Subtotal": o.subtotal,
+        "Discount": o.discount,
+        "Delivery Fee": o.deliveryFee,
+        "Tax": o.tax,
+        "Total": o.total,
+      }));
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      downloadCSV(`orders-${stamp}.csv`, rows);
+      toast.success(`Exported ${rows.length} order${rows.length === 1 ? "" : "s"}`);
+    } catch (err) {
+      setActionError({ title: "Could not export orders", message: err instanceof Error ? err.message : "Export failed" });
+    } finally {
+      setIsPreparingBulk(false);
+    }
   };
 
   const reportBulkResult = (action: string, res: { total: number; results: { success: boolean; skipped?: boolean }[] }) => {
@@ -670,7 +647,7 @@ export default function OrdersPage() {
           />
           <BulkOperationsBar
             selectedOrders={selectedOrders}
-            matchingCount={filtered.length}
+            matchingCount={matchingCount}
             allMatchingSelected={allMatchingSelected}
             onSelectAllMatching={selectAllMatching}
             onClearSelection={clearSelection}
@@ -678,19 +655,19 @@ export default function OrdersPage() {
             onUpdateStatus={() => setBulkDialog("status")}
             onCancel={() => setBulkDialog("cancel")}
             onRefund={() => setBulkDialog("refund")}
-            isBusy={isBulkPending}
+            isBusy={isBulkPending || isPreparingBulk}
           />
           {isLoading ? (
             <OrderTable orders={[]} isLoading sortKey={sortKey} sortDirection={sortDirection} onSort={handleSort} onViewDetail={() => undefined} onQuickStatus={() => undefined} onCancel={() => undefined} onEnterQuote={() => undefined} selectedIds={selectedIds} onToggleSelect={toggleSelect} onToggleSelectAll={toggleSelectAllVisible} />
+          ) : viewMode === "kitchen" ? (
+            <KitchenView orders={visible} onOpenOrder={setDetailTarget} onAdvanceStatus={handleKitchenAdvance} pendingOrderId={kitchenPendingId} />
           ) : visible.length === 0 ? (
             <EmptyState
               icon={ShoppingCart}
               title="No orders found"
-              description={filtered.length === 0 && records.length > 0 ? "Try adjusting your search or filters." : EMPTY_MESSAGES.ORDERS}
+              description={matchingCount === 0 && summary.totalOrders > 0 ? "Try adjusting your search or filters." : EMPTY_MESSAGES.ORDERS}
             />
-      ) : viewMode === "kitchen" ? (
-        <KitchenView orders={filtered} onOpenOrder={setDetailTarget} onAdvanceStatus={handleKitchenAdvance} pendingOrderId={kitchenPendingId} />
-      ) : (
+          ) : (
             <>
               <OrderTable
                 orders={visible}
@@ -706,12 +683,12 @@ export default function OrdersPage() {
                 onToggleSelectAll={toggleSelectAllVisible}
               />
               <div className="flex flex-col gap-3 border-t px-4 py-3 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-                <p>Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, sorted.length)} of {sorted.length}</p>
+                <p>Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, matchingCount)} of {matchingCount}</p>
                 <Pagination className="mx-0 w-auto">
                   <PaginationContent>
-                    <PaginationItem><Button variant="outline" size="sm" disabled={currentPage === 1} onClick={() => setPage((p) => p - 1)}>Previous</Button></PaginationItem>
+                    <PaginationItem><Button variant="outline" size="sm" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Previous</Button></PaginationItem>
                     <PaginationItem><span className="px-2" aria-live="polite">Page {currentPage} of {pageCount}</span></PaginationItem>
-                    <PaginationItem><Button variant="outline" size="sm" disabled={currentPage === pageCount} onClick={() => setPage((p) => p + 1)}>Next</Button></PaginationItem>
+                    <PaginationItem><Button variant="outline" size="sm" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}>Next</Button></PaginationItem>
                   </PaginationContent>
                 </Pagination>
               </div>
