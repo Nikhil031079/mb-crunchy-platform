@@ -1,12 +1,14 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useOutletContext } from "react-router";
 import { motion } from "framer-motion";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import type { SupportContact } from "@/layouts/customer/CustomerLayout";
+import { formatIndianPhoneForDisplay, normalizeIndianPhone } from "@/utils/phone";
 import { ArrowLeft } from "lucide-react";
 
 export default function HelpPage() {
-  const navigate = useNavigate();
+  const { supportEmail, supportPhone, whatsappNumber } = useOutletContext<SupportContact>();
+  const whatsapp = normalizeIndianPhone(whatsappNumber ?? "") ??
+    normalizeIndianPhone(supportPhone ?? "");
 
   return (
     <div className="min-h-screen bg-background">
@@ -41,16 +43,22 @@ export default function HelpPage() {
             </p>
 
             <h3 className="text-lg font-medium margin-y-3">Customer Support</h3>
-            <p>
-              <strong>WhatsApp:</strong> <a href="https://wa.me/7842032879" target="_blank" rel="noopener noreferrer" className="text-primary hover:text-primary-900 underline">
-                7842032879
-              </a>
-            </p>
-            <p>
-              <strong>Email:</strong> <a href="mailto:support@mbcrunchy.com" target="_blank" rel="noopener noreferrer" className="text-primary hover:text-primary-900 underline">
-                support@mbcrunchy.com
-              </a>
-            </p>
+            {whatsapp && (
+              <p>
+                <strong>WhatsApp:</strong>{" "}
+                <a href={`https://wa.me/${whatsapp.slice(1)}`} target="_blank" rel="noopener noreferrer" className="text-primary hover:text-primary-900 underline">
+                  {formatIndianPhoneForDisplay(whatsapp)}
+                </a>
+              </p>
+            )}
+            {supportEmail && (
+              <p>
+                <strong>Email:</strong>{" "}
+                <a href={`mailto:${supportEmail}`} className="text-primary hover:text-primary-900 underline">
+                  {supportEmail}
+                </a>
+              </p>
+            )}
 
             <h3 className="text-lg font-medium margin-y-3">Helpful Links</h3>
             <ul className="list-disc list-inside space-y-1 text-sm">

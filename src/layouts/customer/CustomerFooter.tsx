@@ -1,5 +1,4 @@
 import { Link } from "react-router";
-import { useQuery } from "convex/react";
 import {
   ChefHat,
   Mail,
@@ -15,7 +14,9 @@ import {
   Twitter,
 } from "lucide-react";
 
-import { api } from "@convex/_generated/api";
+import type { FunctionReturnType } from "convex/server";
+import type { api } from "@convex/_generated/api";
+import type { SupportContact } from "./CustomerLayout";
 
 import { ROUTES } from "@/constants";
 import { useBranding } from "@/hooks/use-branding";
@@ -26,6 +27,8 @@ import type { BusinessUnit, BusinessUnitSettings } from "@/types";
 interface CustomerFooterProps {
   businessUnits?: BusinessUnit[];
   settingsMap?: Map<string, BusinessUnitSettings>;
+  contact: SupportContact;
+  businessProfile?: NonNullable<FunctionReturnType<typeof api.settings.getGlobalSettings>>["businessProfile"];
 }
 
 function SocialIconLink({
@@ -54,10 +57,11 @@ function SocialIconLink({
 export function CustomerFooter({
   businessUnits = [],
   settingsMap,
+  contact: { supportPhone, supportEmail },
+  businessProfile,
 }: CustomerFooterProps) {
   const currentYear = new Date().getFullYear();
   const { siteName, siteDescription, logo } = useBranding();
-  const globalSettings = useQuery(api.settings.getGlobalSettings);
 
   const activeBusinessUnits = businessUnits.filter(
     (bu) => bu.status === "active" && bu.homepageVisible,
@@ -68,8 +72,6 @@ export function CustomerFooter({
     .find((s) => s !== undefined);
 
   const socialLinks = firstSettings?.socialLinks;
-  const supportPhone = globalSettings?.supportPhone ?? firstSettings?.phone;
-  const supportEmail = globalSettings?.supportEmail ?? firstSettings?.email;
   const address = firstSettings?.address;
   const openingHours = firstSettings?.openingHours;
 
@@ -214,13 +216,13 @@ export function CustomerFooter({
             <p>
               &copy; {currentYear} {siteName}. All rights reserved.
             </p>
-            {(globalSettings?.businessProfile?.fssaiNumber || globalSettings?.businessProfile?.gstin) && (
+            {(businessProfile?.fssaiNumber || businessProfile?.gstin) && (
               <p className="flex flex-wrap justify-center gap-x-4 gap-y-1 sm:justify-start">
-                {globalSettings?.businessProfile?.fssaiNumber && (
-                  <span>FSSAI Lic. No. {globalSettings.businessProfile.fssaiNumber}</span>
+                {businessProfile?.fssaiNumber && (
+                  <span>FSSAI Lic. No. {businessProfile.fssaiNumber}</span>
                 )}
-                {globalSettings?.businessProfile?.gstin && (
-                  <span>GSTIN: {globalSettings.businessProfile.gstin}</span>
+                {businessProfile?.gstin && (
+                  <span>GSTIN: {businessProfile.gstin}</span>
                 )}
               </p>
             )}
