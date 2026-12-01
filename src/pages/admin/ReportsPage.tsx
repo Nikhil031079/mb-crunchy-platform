@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useQuery } from "convex/react";
+import { useEffect, useMemo, useState } from "react";
+import { usePaginatedQuery, useQuery } from "convex/react";
 import { toast } from "sonner";
 import {
   BarChart3,
@@ -114,11 +114,14 @@ function buildActiveRange(
   const from = customFrom
     ? new Date(`${customFrom}T00:00:00`).getTime()
     : startOfToday;
-  const to = customTo ? new Date(`${customTo}T23:59:59.999`).getTime() : from;
+  const finalDay = new Date(customTo ? `${customTo}T00:00:00` : from);
+  finalDay.setDate(finalDay.getDate() + 1);
+  const endOfStartDay = new Date(from);
+  endOfStartDay.setDate(endOfStartDay.getDate() + 1);
   return {
     key,
     start: from,
-    end: to > from ? to : from + DAY_MS,
+    end: Math.max(finalDay.getTime(), endOfStartDay.getTime()),
     label: "Custom Range",
   };
 }
@@ -200,7 +203,7 @@ function buildBuckets(start: number, end: number): Bucket[] {
 
 // "Net" = money actually collected. Unpaid and terminal orders are never
 // counted as revenue — cancelled/refunded orders live in their own buckets.
-const isNetOrder = (o: Order) =>
+const isNetOrder = (o: Pick<Order, "status" | "paymentStatus">) =>
   o.status !== "cancelled" && o.status !== "refunded" && o.paymentStatus === "paid";
 
 interface Movement {
@@ -211,25 +214,45 @@ interface Movement {
 export default function ReportsPage() {
   const { getSessionToken } = useAdminAuth();
   const token = getSessionToken();
-  const orders = useQuery(api.orders.getAll, token ? { sessionToken: token } : "skip");
-  const businessUnits = useQuery(api.businessUnits.getAll);
-  const inventory = useQuery(api.inventory.getAll, token ? { sessionToken: token } : "skip");
-  const catalogItems = useQuery(api.catalogItems.getAll);
-  const products = useQuery(api.products.getAll, token ? { sessionToken: token } : "skip");
-  const categories = useQuery(api.categories.getAll);
-
+  const [activeTab, setActiveTab] = useState("sales");
   const [rangeKey, setRangeKey] = useState<RangeKey>("today");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [nowTimestamp] = useState(() => Date.now());
+  const activeRange = useMemo(
+    () => buildActiveRange(rangeKey, customFrom, customTo),
+    [rangeKey, customFrom, customTo],
+  );
 
-  const isLoading =
-    orders === undefined ||
-    businessUnits === undefined ||
-    inventory === undefined ||
-    catalogItems === undefined ||
-    products === undefined ||
-    categories === undefined;
+  const salesActive = activeTab === "sales";
+  const inventoryActive = activeTab === "inventory";
+  const { results: salesPages, status: salesStatus, loadMore } = usePaginatedQuery(
+    api.orders.getSalesReportPage,
+    token && salesActive
+      ? { sessionToken: token, start: activeRange.start, end: activeRange.end }
+      : "skip",
+    { initialNumItems: 100 },
+  );
+  useEffect(() => {
+    if (salesActive && salesStatus === "CanLoadMore") loadMore(100);
+  }, [loadMore, salesActive, salesStatus]);
+
+  const windowOrders = useMemo(
+    () => salesStatus === "Exhausted" ? salesPages : [],
+    [salesPages, salesStatus],
+  );
+
+  const businessUnits = useQuery(api.businessUnits.getAll);
+  const inventory = useQuery(api.inventory.getAll, token && inventoryActive ? { sessionToken: token } : "skip");
+  const soldQuantities = useQuery(api.orders.getInventoryReportMovement,
+    token && inventoryActive ? { sessionToken: token, asOf: nowTimestamp } : "skip");
+  const catalogItems = useQuery(api.catalogItems.getAll, salesActive ? {} : "skip");
+  const products = useQuery(api.products.getAll, token && salesActive ? { sessionToken: token } : "skip");
+  const categories = useQuery(api.categories.getAll, salesActive ? {} : "skip");
+
+  const salesLoading = salesStatus !== "Exhausted" || businessUnits === undefined ||
+    catalogItems === undefined || products === undefined || categories === undefined;
+  const inventoryLoading = inventory === undefined || soldQuantities === undefined || businessUnits === undefined;
 
   // ---- Lookup maps ---------------------------------------------------------
   const buNameById = useMemo(() => {
@@ -256,23 +279,9 @@ export default function ReportsPage() {
     return map;
   }, [categories]);
 
-  // ---- Active range & buckets ----------------------------------------------
-  const activeRange = useMemo(
-    () => buildActiveRange(rangeKey, customFrom, customTo),
-    [rangeKey, customFrom, customTo],
-  );
-
   const buckets = useMemo(
     () => buildBuckets(activeRange.start, activeRange.end),
     [activeRange],
-  );
-
-  const windowOrders = useMemo(
-    () =>
-      (orders ?? []).filter(
-        (o) => o.createdAt >= activeRange.start && o.createdAt < activeRange.end,
-      ),
-    [orders, activeRange],
   );
 
   // ---- Sales aggregates for the active range --------------------------------
@@ -373,18 +382,17 @@ export default function ReportsPage() {
 
   // ---- Bucket chart data -----------------------------------------------------
   const bucketStats = useMemo(() => {
-    if (!orders) return [];
     return buckets.map((bucket) => {
       let revenue = 0;
       let orderCount = 0;
-      for (const o of orders) {
+      for (const o of windowOrders) {
         if (o.createdAt < bucket.start || o.createdAt >= bucket.end) continue;
         orderCount += 1;
         if (isNetOrder(o)) revenue += o.total;
       }
       return { bucket, revenue, orderCount };
     });
-  }, [orders, buckets]);
+  }, [windowOrders, buckets]);
 
   // ---- Inventory analysis ---------------------------------------------------
   const inventoryValue = useMemo(() => {
@@ -412,21 +420,13 @@ export default function ReportsPage() {
   );
 
   const movement = useMemo<Movement[]>(() => {
-    if (!orders || !inventory) return [];
-    const windowStart = nowTimestamp - 90 * DAY_MS;
-    const sold = new Map<string, number>();
-    for (const o of orders) {
-      if (o.createdAt < windowStart || !isNetOrder(o)) continue;
-      for (const item of o.items ?? []) {
-        const key = `${item.catalogItemId}::${item.variantName}`;
-        sold.set(key, (sold.get(key) ?? 0) + item.quantity);
-      }
-    }
+    if (!soldQuantities || !inventory) return [];
+    const sold = new Map(soldQuantities);
     return inventory.map((item) => ({
       item,
       soldQty: sold.get(`${item.catalogItemId}::${item.variantName}`) ?? 0,
     }));
-  }, [orders, inventory, nowTimestamp]);
+  }, [soldQuantities, inventory]);
 
   const fastMoving = useMemo(
     () =>
@@ -515,20 +515,6 @@ export default function ReportsPage() {
     toast.success(`Exported ${rows.length} inventory item${rows.length === 1 ? "" : "s"}`);
   };
 
-  if (isLoading) {
-    return (
-      <div className="space-y-6">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-28 w-full" />
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-40 w-full" />
-          ))}
-        </div>
-      </div>
-    );
-  }
-
   const rangeOptions: { key: RangeKey; label: string }[] = [
     { key: "today", label: "Today" },
     { key: "week", label: "This Week" },
@@ -543,7 +529,7 @@ export default function ReportsPage() {
         description="Business performance, sales trends, and inventory analytics."
       />
 
-      <Tabs defaultValue="sales">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="sales" className="gap-1.5">
             <BarChart3 className="size-4" /> Sales
@@ -575,7 +561,7 @@ export default function ReportsPage() {
                 </button>
               ))}
             </div>
-            <Button size="sm" variant="outline" onClick={exportSalesCSV} className="gap-1.5">
+            <Button size="sm" variant="outline" onClick={exportSalesCSV} disabled={salesLoading} className="gap-1.5">
               <Download className="size-3.5" /> Export CSV
             </Button>
           </div>
@@ -601,97 +587,106 @@ export default function ReportsPage() {
             </div>
           )}
 
-          {/* Summary cards */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            <SummaryCard
-              icon={IndianRupee}
-              label={`Paid Revenue · ${activeRange.label}`}
-              value={formatCurrency(sales.revenue)}
-              sub="collected only"
-            />
-            <SummaryCard
-              icon={ShoppingCart}
-              label="Paid Orders"
-              value={`${sales.netCount}`}
-              sub={`${sales.grossCount} total incl. cancelled/refunded`}
-            />
-            <SummaryCard
-              icon={Receipt}
-              label="Avg Order Value"
-              value={formatCurrency(sales.averageOrderValue)}
-              sub="paid orders only"
-            />
-            <SummaryCard
-              icon={Building2}
-              label="Top Business Unit"
-              value={sales.topBu?.name ?? "—"}
-              sub={sales.topBu ? formatCurrency(sales.topBu.revenue) : undefined}
-            />
-          </div>
-
-          {/* Revenue chart */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <BarChart3 className="size-4 text-muted-foreground" /> Paid Revenue Trend
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="mb-2 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1.5">
-                  <span className="size-2.5 rounded-sm bg-primary/70" /> Paid
-                </span>
+          {salesLoading ? (
+            <div role="status" aria-label="Loading report">
+              <Skeleton className="h-40 w-full" />
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Summary cards */}
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <SummaryCard
+                  icon={IndianRupee}
+                  label={`Paid Revenue · ${activeRange.label}`}
+                  value={formatCurrency(sales.revenue)}
+                  sub="collected only"
+                />
+                <SummaryCard
+                  icon={ShoppingCart}
+                  label="Paid Orders"
+                  value={`${sales.netCount}`}
+                  sub={`${sales.grossCount} total incl. cancelled/refunded`}
+                />
+                <SummaryCard
+                  icon={Receipt}
+                  label="Avg Order Value"
+                  value={formatCurrency(sales.averageOrderValue)}
+                  sub="paid orders only"
+                />
+                <SummaryCard
+                  icon={Building2}
+                  label="Top Business Unit"
+                  value={sales.topBu?.name ?? "—"}
+                  sub={sales.topBu ? formatCurrency(sales.topBu.revenue) : undefined}
+                />
               </div>
-              <div className="flex items-end gap-1.5 h-48">
-                {bucketStats.map((s) => {
-                  const heightPercent = maxRevenue > 0 ? (s.revenue / maxRevenue) * 100 : 0;
-                  return (
-                    <div key={s.bucket.key} className="flex flex-1 flex-col items-center gap-1">
-                      <span className="text-[10px] font-medium text-muted-foreground">
-                        {s.revenue > 0 ? formatCurrency(s.revenue).replace(/\.00$/, "") : ""}
-                      </span>
-                      <div className="flex w-full max-w-9 flex-col items-stretch justify-end">
-                        <div
-                          className={cn(
-                            "w-full rounded-t-md transition-all",
-                            s.revenue > 0 ? "bg-primary/70" : "bg-secondary",
-                          )}
-                          style={{ height: `${Math.max(heightPercent, 2)}%` }}
-                          title={`${s.bucket.label}: ${formatCurrency(s.revenue)} paid · ${s.orderCount} orders`}
-                        />
-                      </div>
-                      <span className="text-[10px] text-muted-foreground">{s.bucket.label}</span>
-                    </div>
-                  );
-                })}
+
+              {/* Revenue chart */}
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <BarChart3 className="size-4 text-muted-foreground" /> Paid Revenue Trend
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="mb-2 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1.5">
+                      <span className="size-2.5 rounded-sm bg-primary/70" /> Paid
+                    </span>
+                  </div>
+                  <div className="flex items-end gap-1.5 h-48">
+                    {bucketStats.map((s) => {
+                      const heightPercent = maxRevenue > 0 ? (s.revenue / maxRevenue) * 100 : 0;
+                      return (
+                        <div key={s.bucket.key} className="flex flex-1 flex-col items-center gap-1">
+                          <span className="text-[10px] font-medium text-muted-foreground">
+                            {s.revenue > 0 ? formatCurrency(s.revenue).replace(/\.00$/, "") : ""}
+                          </span>
+                          <div className="flex w-full max-w-9 flex-col items-stretch justify-end">
+                            <div
+                              className={cn(
+                                "w-full rounded-t-md transition-all",
+                                s.revenue > 0 ? "bg-primary/70" : "bg-secondary",
+                              )}
+                              style={{ height: `${Math.max(heightPercent, 2)}%` }}
+                              title={`${s.bucket.label}: ${formatCurrency(s.revenue)} paid · ${s.orderCount} orders`}
+                            />
+                          </div>
+                          <span className="text-[10px] text-muted-foreground">{s.bucket.label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Kitchen vs Mart + status summary */}
+              <div className="grid gap-6 xl:grid-cols-2">
+                <BusinessUnitSplit rows={sales.buRows} total={sales.revenue} />
+                <StatusSummary rows={statusSummary} />
               </div>
-            </CardContent>
-          </Card>
 
-          {/* Kitchen vs Mart + status summary */}
-          <div className="grid gap-6 xl:grid-cols-2">
-            <BusinessUnitSplit rows={sales.buRows} total={sales.revenue} />
-            <StatusSummary rows={statusSummary} />
-          </div>
+              {/* Best sellers + top categories */}
+              <div className="grid gap-6 xl:grid-cols-2">
+                <RankTable
+                  icon={Trophy}
+                  title="Best Sellers"
+                  subtitle="By units sold (paid orders only)"
+                  rows={bestSellers}
+                />
+                <RankTable
+                  icon={FolderTree}
+                  title="Top Categories"
+                  subtitle="By units sold across product items (paid orders only)"
+                  rows={topCategories}
+                />
+              </div>
 
-          {/* Best sellers + top categories */}
-          <div className="grid gap-6 xl:grid-cols-2">
-            <RankTable
-              icon={Trophy}
-              title="Best Sellers"
-              subtitle="By units sold (paid orders only)"
-              rows={bestSellers}
-            />
-            <RankTable
-              icon={FolderTree}
-              title="Top Categories"
-              subtitle="By units sold across product items (paid orders only)"
-              rows={topCategories}
-            />
-          </div>
+              {/* Top customers */}
+              <TopCustomers rows={topCustomers} />
+            </div>
+          )}
 
-          {/* Top customers */}
-          <TopCustomers rows={topCustomers} />
         </TabsContent>
 
         {/* ================================================================ */}
@@ -699,73 +694,81 @@ export default function ReportsPage() {
         {/* ================================================================ */}
         <TabsContent value="inventory" className="space-y-6">
           <div className="flex justify-end">
-            <Button size="sm" variant="outline" onClick={exportInventoryCSV} className="gap-1.5">
+            <Button size="sm" variant="outline" onClick={exportInventoryCSV} disabled={inventoryLoading} className="gap-1.5">
               <Download className="size-3.5" /> Export CSV
             </Button>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <SummaryCard icon={Warehouse} label="Inventory Value (at cost)" value={formatCurrency(inventoryValue)} />
-            <SummaryCard icon={PackageCheck} label="Total Variants" value={(inventory ?? []).length} />
-            <SummaryCard icon={AlertTriangle} label="Low Stock" value={lowStockItems.length} />
-            <SummaryCard icon={PackageX} label="Out of Stock" value={outOfStockItems.length} />
-          </div>
+          {inventoryLoading ? (
+            <div role="status" aria-label="Loading report">
+              <Skeleton className="h-40 w-full" />
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <SummaryCard icon={Warehouse} label="Inventory Value (at cost)" value={formatCurrency(inventoryValue)} />
+                <SummaryCard icon={PackageCheck} label="Total Variants" value={(inventory ?? []).length} />
+                <SummaryCard icon={AlertTriangle} label="Low Stock" value={lowStockItems.length} />
+                <SummaryCard icon={PackageX} label="Out of Stock" value={outOfStockItems.length} />
+              </div>
 
-          <div className="grid gap-6 xl:grid-cols-2">
-            <InventoryList
-              icon={AlertTriangle}
-              title="Low Stock Alerts"
-              items={lowStockItems}
-              tone="amber"
-              empty="No items below their low-stock threshold."
-            />
-            <InventoryList
-              icon={PackageX}
-              title="Out of Stock"
-              items={outOfStockItems}
-              tone="red"
-              empty="Nothing is out of stock."
-            />
-          </div>
+              <div className="grid gap-6 xl:grid-cols-2">
+                <InventoryList
+                  icon={AlertTriangle}
+                  title="Low Stock Alerts"
+                  items={lowStockItems}
+                  tone="amber"
+                  empty="No items below their low-stock threshold."
+                />
+                <InventoryList
+                  icon={PackageX}
+                  title="Out of Stock"
+                  items={outOfStockItems}
+                  tone="red"
+                  empty="Nothing is out of stock."
+                />
+              </div>
 
-          <div className="grid gap-6 xl:grid-cols-3">
-            <MovementTable icon={Zap} title="Fast Moving" subtitle="Top sellers, last 90 days" rows={fastMoving} />
-            <MovementTable icon={Turtle} title="Slow Moving" subtitle="Sold ≤ 5 units in 90 days" rows={slowMoving} />
-            <MovementTable icon={XCircle} title="Dead Stock" subtitle="In stock, zero sales in 90 days" rows={deadStock} />
-          </div>
+              <div className="grid gap-6 xl:grid-cols-3">
+                <MovementTable icon={Zap} title="Fast Moving" subtitle="Top sellers, last 90 days" rows={fastMoving} />
+                <MovementTable icon={Turtle} title="Slow Moving" subtitle="Sold ≤ 5 units in 90 days" rows={slowMoving} />
+                <MovementTable icon={XCircle} title="Dead Stock" subtitle="In stock, zero sales in 90 days" rows={deadStock} />
+              </div>
 
-          {/* Valuation by BU */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Building2 className="size-4 text-muted-foreground" /> Inventory Valuation by Business Unit
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {valuationByBu.length === 0 ? (
-                <p className="py-6 text-center text-sm text-muted-foreground">
-                  No inventory valuation available — set cost prices on inventory items.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {valuationByBu.map((row) => {
-                    const pct = inventoryValue > 0 ? (row.value / inventoryValue) * 100 : 0;
-                    return (
-                      <div key={row.id} className="space-y-1">
-                        <div className="flex items-center justify-between text-sm">
-                          <span className="font-medium">{row.name}</span>
-                          <span className="text-muted-foreground">{formatCurrency(row.value)}</span>
-                        </div>
-                        <div className="h-2 overflow-hidden rounded-full bg-muted">
-                          <div className="h-full rounded-full bg-primary/70" style={{ width: `${pct}%` }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </CardContent>
-          </Card>
+              {/* Valuation by BU */}
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <Building2 className="size-4 text-muted-foreground" /> Inventory Valuation by Business Unit
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {valuationByBu.length === 0 ? (
+                    <p className="py-6 text-center text-sm text-muted-foreground">
+                      No inventory valuation available — set cost prices on inventory items.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {valuationByBu.map((row) => {
+                        const pct = inventoryValue > 0 ? (row.value / inventoryValue) * 100 : 0;
+                        return (
+                          <div key={row.id} className="space-y-1">
+                            <div className="flex items-center justify-between text-sm">
+                              <span className="font-medium">{row.name}</span>
+                              <span className="text-muted-foreground">{formatCurrency(row.value)}</span>
+                            </div>
+                            <div className="h-2 overflow-hidden rounded-full bg-muted">
+                              <div className="h-full rounded-full bg-primary/70" style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          )}
         </TabsContent>
       </Tabs>
     </div>
@@ -1060,7 +1063,7 @@ function MovementTable({
 }
 
 function resolveCategory(
-  item: OrderItem,
+  item: Pick<OrderItem, "catalogItemId">,
   catalogById: Map<string, CatalogItem>,
   productById: Map<string, Product>,
   categoryById: Map<string, Category>,
