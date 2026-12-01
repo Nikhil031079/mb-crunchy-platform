@@ -77,3 +77,37 @@ describe("Razorpay order creation", () => {
     expect(ctx.runMutation).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Razorpay browser checkout", () => {
+  it("uses the key returned for this order and treats dismissal as a retryable cancellation", async () => {
+    const { openRazorpayCheckout } = await import("../../src/hooks/use-razorpay");
+    const onOpen = vi.fn();
+    class Gateway {
+      constructor(private readonly options: { key: string; order_id: string; modal: { ondismiss: () => void } }) {}
+      on() {}
+      open() {
+        onOpen(this.options);
+        this.options.modal.ondismiss();
+      }
+    }
+    vi.stubGlobal("window", { Razorpay: Gateway });
+    const createRazorpayOrder = vi.fn().mockResolvedValue({
+      razorpayOrderId: "order_gateway", keyId: "rzp_test_from_server",
+    });
+    const verifyRazorpayPayment = vi.fn();
+
+    const result = await openRazorpayCheckout({
+      orderId: "fixture" as Parameters<typeof openRazorpayCheckout>[0]["orderId"],
+      amount: 199,
+      businessName: "MB Crunchy",
+      createRazorpayOrder,
+      verifyRazorpayPayment,
+    });
+
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({
+      key: "rzp_test_from_server", order_id: "order_gateway", amount: 19900,
+    }));
+    expect(result).toEqual({ success: false });
+    expect(verifyRazorpayPayment).not.toHaveBeenCalled();
+  });
+});
