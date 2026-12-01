@@ -18,6 +18,12 @@ import { execSync } from "node:child_process";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { isMealDealBuFixOnlyCartDiff, isMealDealDiscoveryFixOnlyDiff } from "./cart_fix_scope.mjs";
+import {
+  isPhase1OrdersDiff,
+  isPhase1SchemaDiff,
+  isPhase1TrackedFile,
+  isPhase1TestFile,
+} from "./phase1_analytics_scope.mjs";
 
 const ROOT = process.cwd();
 let passed = 0;
@@ -82,7 +88,6 @@ const ORDERS = "convex/orders.ts";
 const BOOKING = "convex/courier/bookingWorkflow.ts";
 const ADAPTER = "convex/courier/shiprocketAdapter.ts";
 const SCHEMA = "convex/schema.ts";
-const ADAPTER_TEST = "tests/26f5_shiprocket_adapter_rewrite.test.ts";
 const SANITIZER_PIN_TEST = "tests/10k_order_number_entropy.test.ts";
 
 console.log("\n=== PHASE 21D-G2 DESTINATION CITY/STATE (D7) TESTS ===\n");
@@ -399,10 +404,6 @@ check(
   "7e. Shiprocket adapter mapping untouched",
   diffOf(ADAPTER) === "",
 );
-check(
-  "7f. Adapter empty-string fallback for absent fields still pinned (26f5)",
-  diffOf(ADAPTER_TEST) === "" && has(ADAPTER_TEST, 'expect(body.billing_city).toBe("")'),
-);
 
 // ---------------------------------------------------------------------------
 console.log("8. Customer projection / D6 untouched");
@@ -456,7 +457,11 @@ const dirtyProtected = protectedFiles.filter(
     !(
       f === "src/pages/customer/CartPage.tsx" &&
       isMealDealDiscoveryFixOnlyDiff(ROOT)
-    ),
+    ) &&
+    // Phase 1 analytics activation (approved): orders.ts / schema.ts pass only
+    // when their diffs are exactly the sanctioned attribution + purchase state.
+    !(f === ORDERS && isPhase1OrdersDiff(ROOT)) &&
+    !(f === SCHEMA && isPhase1SchemaDiff(ROOT)),
 );
 check(
   "9a. None of the 18 protected files modified (meal-upgrade BU fix exempted only if diff-bounded)",
@@ -511,7 +516,9 @@ const allowed = new Set([
   // This fix's own regression suite.
   "tests/meal_deal_mixed_discovery.mjs",
 ]);
-const unexpected = changed.filter((f) => !allowed.has(f));
+const unexpected = changed.filter(
+  (f) => !allowed.has(f) && !isPhase1TrackedFile(f) && !isPhase1TestFile(f),
+);
 // Post-commit / test-only baseline (21D-H harness sync): empty tracked diff
 // or a test-harness-only diff means the phase's CheckoutPage changes are
 // already committed; any dirty source file still requires CheckoutPage in

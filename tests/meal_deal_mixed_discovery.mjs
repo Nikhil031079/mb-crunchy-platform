@@ -17,13 +17,16 @@
 //   node tests/meal_deal_mixed_discovery.mjs
 // ============================================================================
 
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { execSync } from "node:child_process";
 import { join } from "node:path";
 import {
   combineMealDealMatches,
   evaluateMealDealMatchesForBu,
 } from "../src/utils/mealDealMatching.ts";
 import { buildMealDealShortfallLine } from "../src/utils/mealDealLines.ts";
+import { isMealDealDiscoveryFixOnlyDiff } from "./cart_fix_scope.mjs";
 
 const ROOT = process.cwd();
 let passed = 0;
@@ -388,6 +391,209 @@ check(
 check(
   "match type still re-exported for consumers",
   has(HOOK, "export type { CartMealDealMatch }")
+);
+
+// ---------------------------------------------------------------------------
+// [I] Scope-predicate adversarial states (scratch git repos in os.tmpdir).
+// Exercises isMealDealDiscoveryFixOnlyDiff itself against the four states
+// the D5 guard must distinguish: clean tree, exact approved change
+// uncommitted, exact approved change committed, unrelated change, and a
+// partial change. Fail-closed throughout: only the exact approved shape
+// returns true. (A clean tree returns false here by design — guards OR
+// this with their untouched-file condition.)
+// ---------------------------------------------------------------------------
+console.log("[I] Scope-predicate adversarial states");
+
+const SCOPE_HOOK_REL = "src/hooks/use-meal-deals.ts";
+const SCOPE_PAGE_REL = "src/pages/customer/CartPage.tsx";
+
+// Minimal faithful stand-ins carrying the real marker strings the
+// predicate keys on (required-removed side).
+const SCOPE_BASE_HOOK = `import { useMealDeals } from "x";
+const deals = useMealDeals(businessUnitId);
+function useCartMealDealDetection(cartItems, businessUnitId, applied) {
+// Filter cart items to the target business unit for isolation.
+  return [];
+}
+`;
+const SCOPE_BASE_PAGE = `import { useCartMealDealDetection } from "h";
+const cartMealDealMatches = useCartMealDealDetection(
+  cart.items,
+    primaryBusinessUnitId,
+  cart.appliedMealDeals,
+);
+`;
+
+// Approved-shape additions (required-added markers for each file).
+const SCOPE_FIX_HOOK_ADDED = `import {
+  combineMealDealMatches,
+  evaluateMealDealMatchesForBu,
+  type CartMealDealMatch,
+} from "@/utils/mealDealMatching";
+export type { CartMealDealMatch };
+export interface MealDealsByBusinessUnit {
+  businessUnitId: string;
+  deals: string[] | undefined;
+}
+const perBu = [{ businessUnitId: "b", deals: [] }].map(({ businessUnitId, deals }) =>
+  evaluateMealDealMatchesForBu({ cartItems: [], businessUnitId, deals: deals ?? [], appliedMealDeals: undefined }),
+);
+combineMealDealMatches(perBu);
+`;
+const SCOPE_FIX_PAGE_ADDED = `const dealsByBuForDetection = cartBuIds.map((buId, i) => ({
+  businessUnitId: buId,
+  deals: allDealsResults[i],
+}));
+const cartMealDealMatches = useCartMealDealDetection(
+  cart.items,
+  dealsByBuForDetection,
+  cart.appliedMealDeals,
+);
+`;
+
+function scopeGit(dir, args) {
+  return execSync(`git ${args}`, {
+    cwd: dir,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+}
+
+function scopeWriteFiles(dir, hookContent, pageContent) {
+  writeFileSync(join(dir, SCOPE_HOOK_REL), hookContent);
+  writeFileSync(join(dir, SCOPE_PAGE_REL), pageContent);
+}
+
+function scopeCommitAll(dir, message) {
+  scopeGit(dir, "add -A");
+  scopeGit(
+    dir,
+    `-c user.email=scope@test -c user.name=scope -c init.defaultBranch=main commit --quiet -m "${message}"`,
+  );
+  return scopeGit(dir, "rev-parse HEAD").trim();
+}
+
+function scopeCase(name, arrange, expected) {
+  let dir = null;
+  try {
+    dir = mkdtempSync(join(tmpdir(), "meal-deal-scope-"));
+    scopeGit(dir, "init --quiet");
+    mkdirSync(join(dir, "src/hooks"), { recursive: true });
+    mkdirSync(join(dir, "src/pages/customer"), { recursive: true });
+    const base = arrange(dir);
+    const got = isMealDealDiscoveryFixOnlyDiff(dir, base);
+    check(name, got === expected, `expected ${expected}, got ${got}`);
+  } catch (e) {
+    check(name, false, `harness error: ${(e && e.message) || e}`);
+  } finally {
+    if (dir) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* best-effort cleanup */
+      }
+    }
+  }
+}
+
+function scopeBaseCommitted(dir) {
+  scopeWriteFiles(dir, SCOPE_BASE_HOOK, SCOPE_BASE_PAGE);
+  return scopeCommitAll(dir, "base");
+}
+
+check(
+  "1. clean tree claims no exemption (untouched-branch covers clean)",
+  (() => {
+    let dir = null;
+    try {
+      dir = mkdtempSync(join(tmpdir(), "meal-deal-scope-"));
+      scopeGit(dir, "init --quiet");
+      const base = "HEAD";
+      void base;
+      return isMealDealDiscoveryFixOnlyDiff(dir, "HEAD") === false;
+    } catch {
+      return false;
+    } finally {
+      if (dir) {
+        try {
+          rmSync(dir, { recursive: true, force: true });
+        } catch {
+          /* best-effort cleanup */
+        }
+      }
+    }
+  })()
+);
+
+scopeCase(
+  "2. exact approved change, uncommitted → exempt",
+  (dir) => {
+    const base = scopeBaseCommitted(dir);
+    scopeWriteFiles(
+      dir,
+      SCOPE_BASE_HOOK.replace(
+        `const deals = useMealDeals(businessUnitId);
+function useCartMealDealDetection(cartItems, businessUnitId, applied) {
+// Filter cart items to the target business unit for isolation.
+  return [];
+}`,
+        SCOPE_FIX_HOOK_ADDED,
+      ),
+      SCOPE_BASE_PAGE.replace(
+        `const cartMealDealMatches = useCartMealDealDetection(
+  cart.items,
+    primaryBusinessUnitId,
+  cart.appliedMealDeals,
+);`,
+        SCOPE_FIX_PAGE_ADDED,
+      ),
+    );
+    return base;
+  },
+  true,
+);
+
+scopeCase(
+  "3. exact approved change, committed (clean tree) → exempt",
+  (dir) => {
+    const base = scopeBaseCommitted(dir);
+    scopeWriteFiles(
+      dir,
+      SCOPE_FIX_HOOK_ADDED,
+      SCOPE_FIX_PAGE_ADDED,
+    );
+    scopeCommitAll(dir, "fix");
+    return base;
+  },
+  true,
+);
+
+scopeCase(
+  "4. unrelated pricing edit → no exemption",
+  (dir) => {
+    const base = scopeBaseCommitted(dir);
+    scopeWriteFiles(
+      dir,
+      `${SCOPE_BASE_HOOK}\nconst discount = 999;\nupdateQuantity();\n`,
+      SCOPE_BASE_PAGE,
+    );
+    return base;
+  },
+  false,
+);
+
+scopeCase(
+  "5. partial change (markers added, old lines kept) → no exemption",
+  (dir) => {
+    const base = scopeBaseCommitted(dir);
+    scopeWriteFiles(
+      dir,
+      `${SCOPE_BASE_HOOK}\n${SCOPE_FIX_HOOK_ADDED}`,
+      `${SCOPE_BASE_PAGE}\n${SCOPE_FIX_PAGE_ADDED}`,
+    );
+    return base;
+  },
+  false,
 );
 
 console.log("==================================================");

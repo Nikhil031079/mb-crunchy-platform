@@ -1,13 +1,14 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
+import { randomBytes } from "crypto";
 import { defineConfig } from "vitest/config";
 
 // https://vite.dev/config/
 export default defineConfig({
   // Test-only environment: the backend refuses to load without SESSION_SECRET.
   test: {
-    env: { SESSION_SECRET: "test-only-secret-not-used-in-production-0123456789" },
+    env: { SESSION_SECRET: randomBytes(32).toString("hex") },
   },
   plugins: [react(), tailwindcss()],
   resolve: {

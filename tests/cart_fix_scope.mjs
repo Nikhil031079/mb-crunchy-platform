@@ -6,6 +6,11 @@
 // BU, via buildMealDealShortfallLine). Suites pinning cart.ts as
 // "unmodified" use it so the approved, diff-bounded change passes while
 // ANY other cart.ts modification still fails. Clean tree passes unchanged.
+// Phase 1 analytics activation (approved): cart.ts also legitimately carries
+// the fire-and-forget add_to_cart event wiring. That sanctioned, exact-line
+// change is accepted via isPhase1CartDiff (src/utils/analytics). The union
+// still rejects any pricing, merge, persistence, reconciliation, or other
+// unrecognized cart edit.
 //
 // (2) isMealDealDiscoveryFixOnlyDiff(root, baseRef = "HEAD"): the approved
 // mixed-cart discovery fix evaluates detection per distinct cart BU (pure
@@ -25,6 +30,7 @@
 // ============================================================================
 
 import { execSync } from "node:child_process";
+import { isPhase1CartDiff } from "./phase1_analytics_scope.mjs";
 
 const CART_PATH = "src/stores/cart.ts";
 
@@ -215,10 +221,10 @@ export function isMealDealDiscoveryFixOnlyDiff(root, baseRef = "HEAD") {
 }
 
 /**
- * True when src/stores/cart.ts is untouched, or its working-tree diff is
- * exactly the approved meal-upgrade BU fix and nothing else.
+ * True when src/stores/cart.ts is untouched, or its diff is exactly the
+ * approved meal-upgrade BU fix (and nothing else).
  */
-export function isMealDealBuFixOnlyCartDiff(root) {
+function mealDealBuFixOnlyCartDiff(root) {
   const d = cartFixDiffLines(root);
   if (!d) return false;
   if (d.added.length === 0 && d.removed.length === 0) return true;
@@ -234,4 +240,13 @@ export function isMealDealBuFixOnlyCartDiff(root) {
     d.added.every((l) => ALLOWED_ADDED.has(l)) &&
     d.removed.every((l) => ALLOWED_REMOVED.has(l))
   );
+}
+
+/**
+ * True when src/stores/cart.ts is untouched, or its diff is exactly one of the
+ * sanctioned changes: the approved meal-upgrade BU fix, or the approved
+ * Phase 1 analytics add_to_cart wiring. Any other cart.ts edit fails.
+ */
+export function isMealDealBuFixOnlyCartDiff(root) {
+  return mealDealBuFixOnlyCartDiff(root) || isPhase1CartDiff(root);
 }

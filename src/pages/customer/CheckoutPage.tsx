@@ -36,6 +36,7 @@ import { isStoreCurrentlyOpen, getNextOpenTime } from "@/utils/store-hours";
 import { normalizeIndianPhone, validateIndianPhone, extractDigitsForInput } from "@/utils/phone";
 import { getActiveVariants } from "@/utils/product-variants";
 import { resolveDestinationCityState } from "@/utils/destinationCityState";
+import { getUtmAttribution } from "@/utils/analytics";
 import {
   composeDeliveryAddress,
   composeDeliveryNotes,
@@ -1537,6 +1538,7 @@ export default function CheckoutPage() {
       setPaymentStatus("creating_order");
 
       try {
+        const utmAttribution = getUtmAttribution();
         const orderResult = await createOrder({
           businessUnitId: selectedCheckoutBU as any,
           customerName: form.customerName.trim(),
@@ -1584,6 +1586,15 @@ export default function CheckoutPage() {
           offerCode: couponApplied?.valid ? form.couponCode.trim() : undefined,
           paymentMethod: "razorpay",
           idempotencyKey: getOrCreateIdempotencyKey(),
+          // Marketing attribution (Phase 1) — first-touch campaign parameters
+          // persisted for this session. Informational only; never affects
+          // pricing, payment, inventory or authorization.
+          utmSource: utmAttribution?.utmSource,
+          utmMedium: utmAttribution?.utmMedium,
+          utmCampaign: utmAttribution?.utmCampaign,
+          utmTerm: utmAttribution?.utmTerm,
+          utmContent: utmAttribution?.utmContent,
+          gclid: utmAttribution?.gclid,
           loyaltyPointsToRedeem: redeemPoints > 0 ? redeemPoints : undefined,
           mealDealIds: checkoutMealDeals.map((d) => d.mealDealId),
           mealDealDiscount: checkoutMealDealSavings > 0 ? checkoutMealDealSavings : undefined,

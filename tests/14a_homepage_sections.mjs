@@ -36,6 +36,14 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  isPhase1ConvexFile,
+  isPhase1TrackedFile,
+  isPhase1TestFile,
+  isPhase1SchemaDiff,
+  isPhase1CheckoutPageDiff,
+  isPhase1CartDiff,
+} from "./phase1_analytics_scope.mjs";
 
 const ROOT = process.cwd();
 let passed = 0;
@@ -343,10 +351,18 @@ check(
   lacks(PERSONALIZATION, ".priority") &&
     has(PERSONALIZATION, "return a.displayOrder - b.displayOrder;"),
 );
+const convexChanged14a = git("diff --name-only HEAD -- convex/")
+  .split("\n")
+  .map((s) => s.trim())
+  .filter(Boolean)
+  // Phase 1 analytics activation (approved): the sanctioned analytics cron +
+  // helpers are not Phase 14A schema/function drift. Any OTHER convex change
+  // (schema shape, unrelated functions) still fails here.
+  .filter((f) => !isPhase1ConvexFile(f));
 check(
-  "6e. no schema / Convex function changed",
-  git("diff --name-only HEAD -- convex/") === "",
-  git("diff --name-only HEAD -- convex/"),
+  "6e. no schema / Convex function changed (Phase 1 analytics files exempted)",
+  convexChanged14a.length === 0,
+  convexChanged14a.join(", ") || "(none)",
 );
 
 // ---------------------------------------------------------------------------
@@ -390,7 +406,9 @@ const changed = git("diff --name-only HEAD")
   .split("\n")
   .map((s) => s.trim())
   .filter(Boolean);
-const unexpected = changed.filter((f) => !APPROVED_14A.has(f));
+const unexpected = changed.filter(
+  (f) => !APPROVED_14A.has(f) && !isPhase1TrackedFile(f) && !isPhase1TestFile(f),
+);
 check(
   "8a. tracked diff limited to the approved Phase 14A file set",
   unexpected.length === 0,
@@ -413,23 +431,35 @@ check(
   [...APPROVED_14A].every((f) => sinceBaseline14A.includes(f)),
   "missing: " + [...APPROVED_14A].filter((f) => !sinceBaseline14A.includes(f)).join(", "),
 );
-const protectedHits = changed.filter((f) =>
-  [
-    "package.json",
-    "convex/schema.ts",
-    "src/stores/cart.ts",
-    "src/pages/customer/CartPage.tsx",
-    "src/pages/customer/CheckoutPage.tsx",
-    "src/pages/customer/CategoryPage.tsx",
-    "src/pages/customer/BusinessUnitPage.tsx",
-    "src/pages/customer/ProductPage.tsx",
-  ].includes(f),
+const protectedHits = changed.filter(
+  (f) =>
+    [
+      "package.json",
+      "convex/schema.ts",
+      "src/stores/cart.ts",
+      "src/pages/customer/CartPage.tsx",
+      "src/pages/customer/CheckoutPage.tsx",
+      "src/pages/customer/CategoryPage.tsx",
+      "src/pages/customer/BusinessUnitPage.tsx",
+      "src/pages/customer/ProductPage.tsx",
+    ].includes(f) &&
+    // Phase 1 analytics activation (approved): schema / orders-adjacent
+    // authority files pass only when their diff is exactly the sanctioned
+    // attribution + purchase-recording state. ProductPage is a Phase 1
+    // membership-only file (view event).
+    !(f === "convex/schema.ts" && isPhase1SchemaDiff(ROOT)) &&
+    !(f === "src/stores/cart.ts" && isPhase1CartDiff(ROOT)) &&
+    !(f === "src/pages/customer/CheckoutPage.tsx" && isPhase1CheckoutPageDiff(ROOT)) &&
+    !(f === "src/pages/customer/ProductPage.tsx" && isPhase1TrackedFile(f)),
 );
 check("8c. no protected file modified", protectedHits.length === 0, protectedHits.join(", "));
+const outOfScope14d = changed.filter(
+  (f) => /(checkout|payment|razorpay|shiprocket|orders|inventory)/i.test(f) && !isPhase1TrackedFile(f),
+);
 check(
   "8d. no checkout / payment / shipping / order / inventory source changed",
-  !changed.some((f) => /(checkout|payment|razorpay|shiprocket|orders|inventory)/i.test(f)),
-  changed.filter((f) => /(checkout|payment|razorpay|shiprocket|orders|inventory)/i.test(f)).join(", "),
+  outOfScope14d.length === 0,
+  outOfScope14d.join(", "),
 );
 
 // ---------------------------------------------------------------------------

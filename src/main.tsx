@@ -9,6 +9,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigationType 
 import { convexClient } from "@/lib/convex";
 import { sanitizeCartForStaleReferences } from "@/stores/cart";
 import { sanitizeRecentlyViewed } from "@/hooks/use-recently-viewed";
+import { captureLandingUtm } from "@/utils/analytics";
 import "./index.css";
 
 // ============================================================================
@@ -314,6 +315,10 @@ function AppRoutes() {
 // ============================================================================
 // Bootstrap
 // ============================================================================
+
+// Analytics (Phase 1): capture first-touch campaign attribution from the
+// landing URL once, before the app renders. Session-scoped and best-effort.
+captureLandingUtm();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

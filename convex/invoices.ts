@@ -14,6 +14,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
 import { requireAdminSession } from "./utils/adminAuth";
 import { canReadCustomerData } from "./utils/customerAccess";
 import { deriveInvoiceMode } from "./utils/businessProfile";
@@ -42,7 +43,7 @@ export function invoiceBlockReason(order: Pick<Doc<"orders">, "status" | "paymen
 }
 
 async function assertCanAccessOrder(
-  ctx: any,
+  ctx: QueryCtx,
   order: Doc<"orders">,
   sessionToken: string | undefined,
 ): Promise<void> {
@@ -57,18 +58,18 @@ async function assertCanAccessOrder(
   if (!allowed) throw new Error("You do not have access to this invoice.");
 }
 
-async function findOrder(ctx: any, orderNumber: string): Promise<Doc<"orders"> | null> {
+async function findOrder(ctx: QueryCtx, orderNumber: string): Promise<Doc<"orders"> | null> {
   const order = await ctx.db
     .query("orders")
-    .withIndex("by_order_number", (q: any) => q.eq("orderNumber", orderNumber))
+    .withIndex("by_order_number", (q) => q.eq("orderNumber", orderNumber))
     .first();
   return order && !order.deletedAt ? order : null;
 }
 
-async function findInvoice(ctx: any, orderId: Doc<"orders">["_id"]): Promise<Doc<"invoices"> | null> {
+async function findInvoice(ctx: QueryCtx, orderId: Doc<"orders">["_id"]): Promise<Doc<"invoices"> | null> {
   return await ctx.db
     .query("invoices")
-    .withIndex("by_order", (q: any) => q.eq("orderId", orderId))
+    .withIndex("by_order", (q) => q.eq("orderId", orderId))
     .first();
 }
 
