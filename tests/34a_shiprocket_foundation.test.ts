@@ -495,16 +495,17 @@ describe("10. Credential Non-Exposure", () => {
       apiPassword: "secret-password-123",
       webhookSecret: "",
       dryRun: false,
-      baseUrl: "https://httpstat.us/401",
+      baseUrl: "https://shiprocket.example.test",
     };
 
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      `Authentication failed for ${config.apiEmail} and ${config.apiPassword}`,
+      { status: 401 },
+    )));
     try {
-      await authenticate(config);
-    } catch (err) {
-      expect(err).toBeInstanceOf(Error);
-      const message = (err as Error).message;
-      expect(message).not.toContain("secret-password-123");
-      expect(message).not.toContain("test@example.com");
+      await expect(authenticate(config)).rejects.toThrow(/^\[shiprocket\] Authentication failed: HTTP 401$/);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

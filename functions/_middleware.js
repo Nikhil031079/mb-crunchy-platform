@@ -83,12 +83,34 @@ async function routeExists(pathname, convexUrl) {
 }
 
 export async function onRequest(context) {
-  const response = await context.next();
   const url = new URL(context.request.url);
+  const isDocument = context.request.method === "GET" || context.request.method === "HEAD";
+  // Keep catalog URLs stable and serve smaller images to compatible browsers.
+  const image = /^\/((?:BU\d+|C\d+|[DM]HB|K-[CP]\d+|M-C\d+|MRT-\d+|PP\d+)\.png)$/.exec(url.pathname);
+  if (isDocument && image) {
+    const acceptsWebp = (context.request.headers.get("Accept") ?? "").split(",").some((entry) => {
+      const [type, ...params] = entry.toLowerCase().split(";").map((part) => part.trim());
+      return type === "image/webp" && !params.some((param) => /^q=0(?:\.0+)?$/.test(param));
+    });
+    if (acceptsWebp) {
+      const optimized = new URL(`/optimized/${image[1].replace(/\.png$/, ".webp")}`, url);
+      const asset = await context.env.ASSETS.fetch(new Request(optimized, context.request));
+      if (asset.status === 304 || (asset.ok && asset.headers.get("Content-Type")?.startsWith("image/webp"))) {
+        const headers = new Headers(asset.headers);
+        headers.append("Vary", "Accept");
+        return new Response(asset.body, { status: asset.status, headers });
+      }
+    }
+    const original = await context.next();
+    const headers = new Headers(original.headers);
+    headers.append("Vary", "Accept");
+    return new Response(original.body, { status: original.status, headers });
+  }
+
+  const response = await context.next();
   if (!response.headers.get("content-type")?.includes("text/html")) return response;
 
   const pathname = url.pathname.replace(/\/+$/, "") || "/";
-  const isDocument = context.request.method === "GET" || context.request.method === "HEAD";
   const missing = isDocument && response.status === 200 &&
     (pathname.startsWith("/assets/") ||
       !(await routeExists(pathname, context.env.VITE_CONVEX_URL)));

@@ -95,10 +95,7 @@ export async function authenticate(
   });
 
   if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(
-      `[shiprocket] Authentication failed: ${response.status} ${response.statusText}${body ? ` - ${body}` : ""}`,
-    );
+    throw new Error(`[shiprocket] Authentication failed: HTTP ${response.status}`);
   }
 
   const data = (await response.json()) as {

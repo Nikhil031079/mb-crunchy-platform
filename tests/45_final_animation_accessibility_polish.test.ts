@@ -1,12 +1,16 @@
 // ============================================================================
 // MB CRUNCHY — Phase 45 Final Animation & Accessibility Polish Tests
 //
-// Tests for auth step transitions, combo/party pack press feedback,
+// Tests for guest access, combo/party pack press feedback,
 // and reduced-motion accessibility.
 // Pure logic/unit tests — no live backend calls.
 // ============================================================================
 
 import { describe, it, expect } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router";
+import AuthPage from "../src/pages/Auth";
 import fs from "fs";
 import path from "path";
 
@@ -20,58 +24,15 @@ function readSource(relativePath: string): string {
 }
 
 // ============================================================================
-// 1. Auth Step Transitions
+// 1. Guest access
 // ============================================================================
 
-describe("1. Auth Step Transitions", () => {
-  const authSource = readSource("src/pages/Auth.tsx");
-
-  it("should import framer-motion AnimatePresence and motion", () => {
-    expect(authSource).toContain('from "framer-motion"');
-    expect(authSource).toContain("AnimatePresence");
-    expect(authSource).toContain("motion");
-  });
-
-  it("should wrap step content in AnimatePresence with mode=wait", () => {
-    expect(authSource).toContain('AnimatePresence mode="wait"');
-  });
-
-  it("should use key={step} on motion.div for step switching", () => {
-    expect(authSource).toContain("key={step}");
-  });
-
-  it("should have initial/animate/exit props on motion.div", () => {
-    expect(authSource).toContain("initial=");
-    expect(authSource).toContain("animate=");
-    expect(authSource).toContain("exit=");
-  });
-
-  it("should have a short transition duration", () => {
-    // Transition should be fast (0.15s or less) to not delay auth flow
-    expect(authSource).toContain("duration: 0.15");
-  });
-
-  it("should still render all three steps conditionally inside motion.div", () => {
-    expect(authSource).toContain('step === "choice"');
-    expect(authSource).toContain('step === "phone"');
-    expect(authSource).toContain('step === "otp"');
-  });
-
-  it("should not interfere with OTP auto-submit", () => {
-    // OTP onComplete should still call handleOtpSubmit via setTimeout
-    expect(authSource).toContain("onComplete");
-    expect(authSource).toContain("handleOtpSubmit");
-  });
-
-  it("should not interfere with resend timer", () => {
-    expect(authSource).toContain("resendCooldown");
-    expect(authSource).toContain("handleResendOtp");
-  });
-
-  it("should not interfere with focus management", () => {
-    expect(authSource).toContain("phoneInputRef");
-    expect(authSource).toContain("otpInputRef");
-    expect(authSource).toContain(".focus()");
+describe("Guest access", () => {
+  it("renders guest checkout and tells shoppers how to track an order", () => {
+    const markup = renderToStaticMarkup(createElement(MemoryRouter, {}, createElement(AuthPage)));
+    expect(markup).toContain("Continue as Guest");
+    expect(markup).toContain("track an order");
+    expect(markup).not.toMatch(/login with phone number|one-time password/i);
   });
 });
 
@@ -210,16 +171,6 @@ describe("4. Reduced Motion CSS", () => {
 // ============================================================================
 
 describe("5. Cross-cutting: No Regressions", () => {
-  it("Auth.tsx should still have all original imports", () => {
-    const authSource = readSource("src/pages/Auth.tsx");
-    expect(authSource).toContain('from "@/components/ui/button"');
-    expect(authSource).toContain('from "@/components/ui/card"');
-    expect(authSource).toContain('from "@/components/ui/input"');
-    expect(authSource).toContain('from "@/components/ui/input-otp"');
-    expect(authSource).toContain('from "@/hooks/use-auth"');
-    expect(authSource).toContain('from "react-router"');
-  });
-
   it("ComboCard should still export ComboCard and ComboCardSkeleton", () => {
     const comboSource = readSource("src/components/customer/ComboCard.tsx");
     expect(comboSource).toContain("export const ComboCard");
