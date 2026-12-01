@@ -132,9 +132,6 @@ export default function OrderTrackingPage() {
     }
   };
 
-  // Order number format: MB- followed by 5 alphanumeric characters
-  // (e.g. MB-ABC123). This is the standard format used by MB Crunchy.
-
   const order = lookup?.order;
   const activities = lookup?.activities ?? [];
   const shipment = shipmentLookup?.shipment;
@@ -241,7 +238,7 @@ export default function OrderTrackingPage() {
                 <Input
                   id="orderNumber"
                   type="text"
-                  placeholder="e.g. MB-ABC123"
+                  placeholder="Enter your order number"
                   value={orderNumber}
                   onChange={(e) => {
                     setOrderNumber(e.target.value);
@@ -251,8 +248,7 @@ export default function OrderTrackingPage() {
                   className="h-11 font-mono"
                 />
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Order number format: MB- followed by 5 alphanumeric characters
-                  (e.g. MB-ABC123)
+                  Copy the order number exactly as shown in your order confirmation.
                 </p>
               </div>
               <Button type="submit" variant="crunch" className="h-11 w-full gap-2 font-culinary-heading">
@@ -290,10 +286,6 @@ export default function OrderTrackingPage() {
               <ul className="max-w-md list-inside list-disc space-y-2 text-sm text-amber-700 dark:text-amber-300/80">
                 <li>
                   Verify the phone number is correct (10-digit Indian mobile number)
-                </li>
-                <li>
-                  Verify the order number format: MB- followed by 5 alphanumeric characters
-                  (e.g. MB-ABC123)
                 </li>
                 <li>
                   Check your order confirmation email or SMS for the correct details

@@ -6,6 +6,7 @@ import { KitchenAuthProvider } from "@/hooks/use-kitchen-auth";
 import { BrandingProvider } from "@/hooks/use-branding";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigationType } from "react-router";
+import { SITE_NAME } from "@/constants";
 import { convexClient } from "@/lib/convex";
 import { sanitizeCartForStaleReferences } from "@/stores/cart";
 import { sanitizeRecentlyViewed } from "@/hooks/use-recently-viewed";
@@ -159,9 +160,30 @@ const convex = convexClient;
 // Route Syncer (for iframe communication)
 // ============================================================================
 
+const storefrontPageTitles: ReadonlyMap<string, string> = new Map([
+  ["/help", "Help & Contact"],
+  ["/policy/privacy", "Privacy Policy"],
+  ["/policy/terms", "Terms & Conditions"],
+  ["/policy/shipping", "Shipping & Delivery Policy"],
+  ["/policy/refund", "Refund & Cancellation Policy"],
+  ["/search", "Search"],
+  ["/track-order", "Track Your Order"],
+]);
+
 function RouteSyncer() {
   const location = useLocation();
   const navigationType = useNavigationType();
+
+  useEffect(() => {
+    const pageTitle = storefrontPageTitles.get(location.pathname.replace(/\/+$/, "").toLowerCase());
+    if (!pageTitle) return;
+    const previousTitle = document.title;
+    const title = `${pageTitle} | ${SITE_NAME}`;
+    document.title = title;
+    return () => {
+      if (document.title === title) document.title = previousTitle;
+    };
+  }, [location.pathname]);
   useEffect(() => {
     window.parent.postMessage(
       { type: "iframe-route-change", path: location.pathname },

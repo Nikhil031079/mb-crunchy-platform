@@ -13,7 +13,14 @@ import { MobileBottomBar } from "@/components/customer/MobileBottomBar";
 
 import type { BusinessUnit, BusinessUnitSettings } from "@/types";
 
+export interface SupportContact {
+  supportPhone?: string;
+  supportEmail?: string;
+  whatsappNumber?: string;
+}
+
 export function CustomerLayout() {
+  const globalSettings = useQuery(api.settings.getGlobalSettings);
   const businessUnits =
     (useQuery(api.businessUnits.getActive) as BusinessUnit[] | undefined) ?? [];
   const { itemCount } = useCart();
@@ -54,6 +61,16 @@ export function CustomerLayout() {
     return map;
   }, [buIds, s1, s2, s3]);
 
+  const firstSettings = businessUnits
+    .filter((bu) => bu.status === "active" && bu.homepageVisible)
+    .map((bu) => settingsMap.get(bu._id))
+    .find((settings) => settings !== undefined);
+  const contact: SupportContact = {
+    supportPhone: globalSettings?.supportPhone ?? firstSettings?.phone,
+    supportEmail: globalSettings?.supportEmail ?? firstSettings?.email,
+    whatsappNumber: globalSettings?.paymentConfig?.whatsappNumber,
+  };
+
   return (
     // Culinary Glass Tier 0 canvas (Phase 3) — base storefront layer.
     // Individual pages keep their own surfaces for now and adopt the
@@ -68,10 +85,10 @@ export function CustomerLayout() {
         onSignOut={() => signOut()}
       />
       <main className="flex-1 pb-16 lg:pb-0">
-        <Outlet />
+        <Outlet context={contact} />
       </main>
       <div className="pb-14 lg:pb-0">
-        <CustomerFooter businessUnits={businessUnits} settingsMap={settingsMap} />
+        <CustomerFooter businessUnits={businessUnits} settingsMap={settingsMap} contact={contact} businessProfile={globalSettings?.businessProfile} />
       </div>
       <MobileBottomBar />
     </div>

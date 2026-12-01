@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Store } from "lucide-react";
 
@@ -31,12 +31,15 @@ interface HomepageFilterRailProps {
 }
 
 export function HomepageFilterRail({ kitchenBU, martBU }: HomepageFilterRailProps) {
+  const railRef = useRef<HTMLElement>(null);
   const [activeId, setActiveId] = useState("");
+  const [availableIds, setAvailableIds] = useState<string[]>([]);
 
   // Scroll-spy — highlight the homepage section currently in view.
-  // Runs after every render (no dep array) so sections that resolve
-  // asynchronously are picked up once they mount. Presentational only.
+  // Product sections can appear or disappear as their data and settings change.
   useEffect(() => {
+    const homepage = railRef.current?.parentElement;
+    if (!homepage) return;
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -48,12 +51,26 @@ export function HomepageFilterRail({ kitchenBU, martBU }: HomepageFilterRailProp
       },
       { rootMargin: "-100px 0px -60% 0px", threshold: 0 },
     );
-    for (const link of SECTION_LINKS) {
-      const el = document.getElementById(link.id);
-      if (el) observer.observe(el);
-    }
-    return () => observer.disconnect();
-  });
+    let targets: Element[] = [];
+    const updateTargets = () => {
+      const next = SECTION_LINKS.flatMap(({ id }) => {
+        const target = homepage.querySelector(`#${id}`);
+        return target ? [target] : [];
+      });
+      if (next.length === targets.length && next.every((target, index) => target === targets[index])) return;
+      observer.disconnect();
+      next.forEach((target) => observer.observe(target));
+      targets = next;
+      setAvailableIds(next.map((target) => target.id));
+    };
+    updateTargets();
+    const changes = new MutationObserver(updateTargets);
+    changes.observe(homepage, { childList: true, subtree: true, attributes: true, attributeFilter: ["id"] });
+    return () => {
+      changes.disconnect();
+      observer.disconnect();
+    };
+  }, []);
 
   if (!kitchenBU && !martBU) return null;
 
@@ -61,7 +78,7 @@ export function HomepageFilterRail({ kitchenBU, martBU }: HomepageFilterRailProp
     "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-bold transition-all";
 
   return (
-    <section aria-label="Homepage quick navigation" className="w-full">
+    <section ref={railRef} aria-label="Homepage quick navigation" className="w-full">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="glass-tier-1 flex flex-col items-center justify-between gap-4 rounded-3xl p-3 md:flex-row">
           {/* Mode/store toggle — real store destinations */}
@@ -108,10 +125,11 @@ export function HomepageFilterRail({ kitchenBU, martBU }: HomepageFilterRailProp
 
           {/* Section anchors — real in-page destinations */}
           <nav
+            hidden={availableIds.length === 0}
             aria-label="Homepage sections"
-            className="flex w-full items-center gap-2 overflow-x-auto pb-1 md:w-auto md:pb-0"
+            className="flex w-full items-center gap-2 overflow-x-auto pb-1 md:w-auto md:pb-0 [&[hidden]]:hidden"
           >
-            {SECTION_LINKS.map((link) => {
+            {SECTION_LINKS.filter(({ id }) => availableIds.includes(id)).map((link) => {
               const isActive = activeId === link.id;
               return (
                 <a

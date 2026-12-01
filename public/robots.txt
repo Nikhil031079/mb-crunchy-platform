@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /admin
+Disallow: /kitchen/
+Disallow: /account
+Disallow: /invoice/
+Disallow: /checkout
+Sitemap: https://mb-crunchy-store.pages.dev/sitemap.xml
