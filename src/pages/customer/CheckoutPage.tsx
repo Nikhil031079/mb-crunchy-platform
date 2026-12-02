@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useMutation, useAction, useQuery } from "convex/react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -186,6 +186,7 @@ interface OrderConfirmationCardProps {
     offerCode?: string;
     paymentMethod?: string;
   } | null;
+  hasRemainingCartItems?: boolean;
 }
 
 function OrderConfirmationCard({
@@ -194,6 +195,7 @@ function OrderConfirmationCard({
   subtitle,
   businessName,
   order,
+  hasRemainingCartItems = false,
 }: OrderConfirmationCardProps) {
   const orderSubtotal = order ? order.subtotal : 0;
   const orderDeliveryFee = order?.deliveryFee ?? 0;
@@ -390,12 +392,12 @@ function OrderConfirmationCard({
                   Print Receipt
                 </Button>
               ) : null}
-              <Link to="/">
-                <Button size="sm" className="gap-2">
+              <Button asChild size="sm" className="gap-2">
+                <Link to={hasRemainingCartItems ? ROUTES.CART : ROUTES.HOME}>
                   <ArrowLeft className="h-3.5 w-3.5" />
-                  Back to Home
-                </Button>
-              </Link>
+                  {hasRemainingCartItems ? "Checkout remaining items" : "Back to Home"}
+                </Link>
+              </Button>
             </div>
           </motion.div>
         </motion.div>
@@ -447,6 +449,38 @@ const INITIAL_FORM: CheckoutForm = {
   destinationState: "",
 };
 
+const CHECKOUT_CONTACT_KEY = "mb-crunchy-checkout-contact";
+const MART_PIN_PROMPT = "Enter 6-digit PIN code to check pan-India delivery & shipping fee";
+const CONTACT_FIELDS = ["customerName", "customerPhone", "customerEmail"] as const;
+const ADDRESS_FIELDS = ["houseFlat", "streetLocality", "landmark", "deliveryAddress", "deliveryNotes",
+  "destinationPincode", "destinationCity", "destinationState"] as const;
+
+function readCheckoutContact(): Partial<CheckoutForm> {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(CHECKOUT_CONTACT_KEY) ?? "{}");
+    return Object.fromEntries([...CONTACT_FIELDS, ...ADDRESS_FIELDS]
+      .filter((key) => typeof saved?.[key] === "string")
+      .map((key) => [key, saved[key]]));
+  } catch {
+    return {};
+  }
+}
+
+function rememberCheckoutContact(form: CheckoutForm, destination: { destinationCity?: string; destinationState?: string }, locationPin?: string) {
+  try {
+    const fields = form.orderType === "delivery" ? [...CONTACT_FIELDS, ...ADDRESS_FIELDS] : CONTACT_FIELDS;
+    const details = { ...readCheckoutContact(), ...Object.fromEntries(fields.map((key) => [key, form[key]])) };
+    if (form.orderType === "delivery") {
+      details.destinationPincode = form.destinationPincode || locationPin || "";
+      details.destinationCity = destination.destinationCity ?? "";
+      details.destinationState = destination.destinationState ?? "";
+    }
+    sessionStorage.setItem(CHECKOUT_CONTACT_KEY, JSON.stringify(details));
+  } catch {
+    // Checkout still works when browser storage is unavailable.
+  }
+}
+
 // ============================================================================
 // Idempotency key — stable per order intent, reused across retries so a
 // double-click, network retry or browser refresh can never create a duplicate
@@ -460,19 +494,25 @@ const INITIAL_FORM: CheckoutForm = {
 
 const IDEMPOTENCY_KEY_STORAGE = "mb_checkout_idempotency_key";
 
-function getOrCreateIdempotencyKey(): string {
-  const existing = sessionStorage.getItem(IDEMPOTENCY_KEY_STORAGE);
+function getOrCreateIdempotencyKey(businessUnitId: string): string {
+  const storageKey = `${IDEMPOTENCY_KEY_STORAGE}:${businessUnitId}`;
+  const existing = sessionStorage.getItem(storageKey);
   if (existing) return existing;
-  const key =
+
+  // An in-flight order from before store scoping can still be retried.
+  const legacyKey = existing === null ? sessionStorage.getItem(IDEMPOTENCY_KEY_STORAGE) : null;
+  const key = legacyKey || (
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  sessionStorage.setItem(IDEMPOTENCY_KEY_STORAGE, key);
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  );
+  sessionStorage.setItem(storageKey, key);
   return key;
 }
 
-function clearIdempotencyKey() {
-  sessionStorage.removeItem(IDEMPOTENCY_KEY_STORAGE);
+function clearIdempotencyKey(businessUnitId: string) {
+  // Keep a marker so a future order cannot reuse the legacy key.
+  sessionStorage.setItem(`${IDEMPOTENCY_KEY_STORAGE}:${businessUnitId}`, "");
 }
 
 // ============================================================================
@@ -850,7 +890,10 @@ export default function CheckoutPage() {
   // State
   // ==========================================================================
 
-  const [form, setForm] = useState<CheckoutForm>(INITIAL_FORM);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedStore = searchParams.get("store");
+  const [reusedContact] = useState(readCheckoutContact);
+  const [form, setForm] = useState<CheckoutForm>(() => ({ ...INITIAL_FORM, ...reusedContact }));
   const [errors, setErrors] = useState<Partial<Record<keyof CheckoutForm, string>>>({});
   // Touched tracking + submit gate so invalid styling + inline messages only
   // appear after the customer has interacted with a field or attempted to
@@ -888,16 +931,13 @@ export default function CheckoutPage() {
   // For single-BU carts, this is always the only BU.
   const [selectedCheckoutBU, setSelectedCheckoutBU] = useState<string | null>(null);
 
-  // For single-BU carts, auto-select the only BU.
   useEffect(() => {
-    if (!isMixedCart && cart.businessUnitIds.length === 1 && !selectedCheckoutBU) {
+    if (requestedStore && cart.businessUnitIds.includes(requestedStore)) {
+      setSelectedCheckoutBU(requestedStore);
+    } else if (!isMixedCart && cart.businessUnitIds.length === 1) {
       setSelectedCheckoutBU(cart.businessUnitIds[0]);
     }
-    // If cart becomes single-BU after being mixed, auto-select
-    if (!isMixedCart && cart.businessUnitIds.length === 1) {
-      setSelectedCheckoutBU(cart.businessUnitIds[0]);
-    }
-  }, [isMixedCart, cart.businessUnitIds, selectedCheckoutBU]);
+  }, [isMixedCart, cart.businessUnitIds, requestedStore]);
 
   // Items belonging to the selected BU only
   const checkoutItems = useMemo(() => {
@@ -1086,6 +1126,8 @@ export default function CheckoutPage() {
   // Mart serviceability — determine if selected BU uses pincode_region mode
   const selectedBU = activeBUs?.find((bu) => bu._id === selectedCheckoutBU);
   const isMartPincodeMode = selectedBU?.serviceabilityMode === "pincode_region";
+  const isKitchenLocalOnly = selectedBU?.slug === "mb-kitchen" ||
+    (selectedBU?.serviceabilityMode ?? "coordinate_radius") === "coordinate_radius";
 
   // Server-side Mart delivery resolution — single canonical query combining
   // pincode serviceability + shipping quote into one atomic result.
@@ -1114,6 +1156,40 @@ export default function CheckoutPage() {
     actualWeightGrams?: number;
     billableWeightGrams?: number;
   } | undefined;
+
+  const lookupPin = useAction(api.geocode.pincode);
+  const martCourier = isMartPincodeMode && form.orderType === "delivery";
+  const martPinValid = checkMartPincodeFormat(form.destinationPincode);
+  const martPinRecord = useQuery(
+    api.martPincodeServiceability.getByPincode,
+    martCourier && martDelivery?.available && selectedCheckoutBU
+      ? { businessUnitId: selectedCheckoutBU as Id<"businessUnits">, pincode: form.destinationPincode }
+      : "skip",
+  );
+  useEffect(() => {
+    const pincode = form.destinationPincode;
+    if (!martCourier || !martPinValid || !martDelivery?.available || martPinRecord === undefined) return;
+    const currentLocation = customerLocation.location;
+    const matchesLocation = currentLocation?.zipCode?.trim() === pincode;
+    const city = martPinRecord?.city?.trim() || (matchesLocation ? currentLocation?.city?.trim() : "");
+    const state = martPinRecord?.state?.trim() || (matchesLocation ? currentLocation?.state?.trim() : "");
+    const fillLocation = (nextCity?: string, nextState?: string) => {
+      setForm((prev) => {
+        if (prev.destinationPincode !== pincode || (prev.destinationCity && prev.destinationState)) return prev;
+        return { ...prev, destinationCity: prev.destinationCity || nextCity || "", destinationState: prev.destinationState || nextState || "" };
+      });
+    };
+    if (city || state) fillLocation(city, state);
+    if (city && state) return;
+
+    let cancelled = false;
+    void lookupPin({ pincode }).then((location) => {
+      if (!cancelled) fillLocation(location.city?.trim(), location.state?.trim());
+    }).catch(() => {
+      // City and state can be entered manually if PIN geocoding is unavailable.
+    });
+    return () => { cancelled = true; };
+  }, [customerLocation.location, form.destinationPincode, lookupPin, martCourier, martDelivery?.available, martPinRecord, martPinValid]);
 
   // Can the customer place a delivery order with Mart items?
   const canPlaceMartDelivery = useMemo(() => {
@@ -1184,7 +1260,7 @@ export default function CheckoutPage() {
     // best-effort into the structured inputs; the landmark and stored
     // delivery instructions are preserved separately (previously the
     // instructions were discarded whenever a landmark existed).
-    if (savedAddresses && savedAddresses.length > 0 && !selectedAddressId) {
+    if (savedAddresses && savedAddresses.length > 0 && !selectedAddressId && !reusedContact.houseFlat && !reusedContact.streetLocality) {
       const defaultAddr = savedAddresses.find((a) => a.isDefault) ?? savedAddresses[0];
       setSelectedAddressId(defaultAddr._id);
       setForm((prev) => {
@@ -1208,8 +1284,8 @@ export default function CheckoutPage() {
         };
       });
     }
-    setProfileAutoFilled(true);
-  }, [customer, savedAddresses, profileAutoFilled, selectedAddressId]);
+    if (savedAddresses !== undefined) setProfileAutoFilled(true);
+  }, [customer, savedAddresses, profileAutoFilled, selectedAddressId, reusedContact.houseFlat, reusedContact.streetLocality]);
 
   // ==========================================================================
   // Loyalty Discount Calculation
@@ -1249,7 +1325,7 @@ export default function CheckoutPage() {
         deliveryFee = martDelivery.shippingCharge;
       }
       // If delivery resolution is loading or failed, deliveryFee stays 0 — Pay button will be disabled
-    } else if (form.orderType === "delivery" && form.deliveryType === "local" && deliveryPolicy) {
+    } else if (form.orderType === "delivery" && (isKitchenLocalOnly || form.deliveryType === "local") && deliveryPolicy) {
       if (deliveryPolicy.feeType === "fixed" && deliveryPolicy.fixedFee !== undefined) {
         const threshold = deliveryPolicy.freeDeliveryThreshold;
         if (threshold && afterDiscount >= threshold) {
@@ -1266,7 +1342,7 @@ export default function CheckoutPage() {
     const total = afterDiscount + deliveryFee + tax;
 
     return { subtotal, discount, afterDiscount, tax, taxRate, deliveryFee, freeDelivery, estimatedMinutes, total };
-  }, [checkoutSubtotal, cart.discount, checkoutMealDealSavings, form.orderType, form.deliveryType, buSettings, deliveryPolicy, couponApplied, loyaltyDiscount, isMartPincodeMode, martDelivery]);
+  }, [checkoutSubtotal, cart.discount, checkoutMealDealSavings, form.orderType, form.deliveryType, buSettings, deliveryPolicy, couponApplied, loyaltyDiscount, isMartPincodeMode, isKitchenLocalOnly, martDelivery]);
 
   // ==========================================================================
   // Defensive normalization — deliveryType is only meaningful for delivery orders.
@@ -1274,7 +1350,7 @@ export default function CheckoutPage() {
   // outside_area state can never leak into pricing, validation, or submission.
   // ==========================================================================
   const effectiveDeliveryType =
-    form.orderType === "delivery" ? form.deliveryType : undefined;
+    form.orderType === "delivery" ? (isKitchenLocalOnly ? "local" : form.deliveryType) : undefined;
 
   // Whether "Local Delivery" should be shown as unavailable in the Delivery Area
   // RadioGroup. This integrates Kitchen serviceability with the legacy Delivery
@@ -1297,6 +1373,13 @@ export default function CheckoutPage() {
       }),
     [form, customerLocation.location],
   );
+
+  const martCheckoutHint = !martCourier ? "" :
+    !martPinValid ? MART_PIN_PROMPT :
+    martDelivery === undefined ? "Checking courier availability and shipping fee…" :
+    !martDelivery.available ? getMartDeliveryErrorMessage(martDelivery.reason) :
+    !form.houseFlat.trim() || !form.streetLocality.trim() ? "Enter your house or flat and street or locality to enable payment." :
+    !form.destinationCity.trim() || !form.destinationState.trim() ? "Confirm your city and state to enable payment." : "";
 
   // ==========================================================================
   // Coupon Validation
@@ -1497,7 +1580,7 @@ export default function CheckoutPage() {
 
     // Local delivery minimum order check (section-level notice surfaced under
     // the address fields; keyed on deliveryAddress as before).
-    if (form.orderType === "delivery" && form.deliveryType === "local" && deliveryPolicy?.minimumOrder) {
+    if (!isMartPincodeMode && form.orderType === "delivery" && (isKitchenLocalOnly || form.deliveryType === "local") && deliveryPolicy?.minimumOrder) {
       if (pricing.afterDiscount < deliveryPolicy.minimumOrder) {
         newErrors.deliveryAddress = `Minimum order for local delivery is ${formatCurrency(deliveryPolicy.minimumOrder)}. Add ${formatCurrency(deliveryPolicy.minimumOrder - pricing.afterDiscount)} more to your cart.`;
       }
@@ -1506,7 +1589,7 @@ export default function CheckoutPage() {
     setErrors(newErrors);
     setSubmitAttempted(true);
     return Object.keys(newErrors).length === 0;
-  }, [form, isMartPincodeMode, deliveryPolicy, pricing]);
+  }, [form, isMartPincodeMode, isKitchenLocalOnly, deliveryPolicy, pricing]);
 
   // ==========================================================================
   // Submit Order
@@ -1518,7 +1601,7 @@ export default function CheckoutPage() {
 
       if (!validate()) return;
       if (checkoutItems.length === 0) return;
-      if (!selectedCheckoutBU) return;
+      if (!selectedCheckoutBU || !selectedBU || !canPlaceDelivery || martCheckoutHint) return;
       if (!storeIsOpen) {
         toast.error("Store is currently closed", {
           description: nextOpenTime
@@ -1585,7 +1668,7 @@ export default function CheckoutPage() {
           destinationState: destinationCityState.destinationState,
           offerCode: couponApplied?.valid ? form.couponCode.trim() : undefined,
           paymentMethod: "razorpay",
-          idempotencyKey: getOrCreateIdempotencyKey(),
+          idempotencyKey: getOrCreateIdempotencyKey(selectedCheckoutBU),
           // Marketing attribution (Phase 1) — first-touch campaign parameters
           // persisted for this session. Informational only; never affects
           // pricing, payment, inventory or authorization.
@@ -1612,6 +1695,7 @@ export default function CheckoutPage() {
           existing?: boolean;
         };
 
+        rememberCheckoutContact(form, destinationCityState, customerLocation.location?.zipCode);
         setPendingOrder({
           orderId: newOrderId,
           orderNumber: newOrderNumber,
@@ -1641,7 +1725,7 @@ export default function CheckoutPage() {
           setConfirmLookup({ phone: form.customerPhone.trim(), orderNumber: newOrderNumber });
           persistOrderConfirmation(newOrderNumber, form.customerPhone.trim());
           removeByBusinessUnit(selectedCheckoutBU!);
-          clearIdempotencyKey();
+          clearIdempotencyKey(selectedCheckoutBU);
           toast.success("Delivery request submitted!", {
             description: "We'll contact you with a delivery quote shortly.",
           });
@@ -1668,7 +1752,7 @@ export default function CheckoutPage() {
             setConfirmLookup({ phone: form.customerPhone.trim(), orderNumber: newOrderNumber });
             persistOrderConfirmation(newOrderNumber, form.customerPhone.trim());
             removeByBusinessUnit(selectedCheckoutBU!);
-            clearIdempotencyKey();
+            clearIdempotencyKey(selectedCheckoutBU);
             toast.success("Payment successful!", {
               description: "Your order is being prepared.",
             });
@@ -1765,7 +1849,7 @@ export default function CheckoutPage() {
         setPaymentStatus("idle");
       }
     },
-    [validate, cart, form, pricing, createOrder, storeIsOpen, nextOpenTime, couponApplied, redeemPoints, checkoutItems, checkoutMealDeals, checkoutMealDealSavings, selectedCheckoutBU, effectiveDeliveryType, destinationCityState, isSubmitting, paymentStatus, pendingOrder, navigate]
+    [validate, cart, form, pricing, createOrder, storeIsOpen, nextOpenTime, couponApplied, redeemPoints, checkoutItems, checkoutMealDeals, checkoutMealDealSavings, selectedCheckoutBU, selectedBU, effectiveDeliveryType, destinationCityState, canPlaceDelivery, martCheckoutHint, customerLocation.location, isSubmitting, paymentStatus, pendingOrder, navigate]
   );
 
   // ==========================================================================
@@ -1799,8 +1883,8 @@ export default function CheckoutPage() {
         persistOrderConfirmation(pendingOrder.orderNumber, pendingOrder.phone);
         if (selectedCheckoutBU) {
           removeByBusinessUnit(selectedCheckoutBU);
+          clearIdempotencyKey(selectedCheckoutBU);
         }
-        clearIdempotencyKey();
         toast.success("Payment successful!", {
           description: "Your order is being prepared.",
         });
@@ -1859,8 +1943,9 @@ export default function CheckoutPage() {
         orderNumber={orderSuccess.orderNumber ?? "Processing..."}
         title="Payment Submitted for Verification"
         subtitle="Your payment has been recorded. We'll start preparing your order shortly."
-        businessName={selectedBU?.name}
+        businessName={activeBUs?.find((store) => store._id === confirmedOrder?.order?.businessUnitId)?.name ?? selectedBU?.name}
         order={confirmedOrder?.order}
+        hasRemainingCartItems={cart.items.length > 0}
       />
     );
   }
@@ -1923,6 +2008,25 @@ export default function CheckoutPage() {
   // Checkout Form
   // ==========================================================================
 
+  const renderSubmit = (reasonId: string) => (
+    <>
+      {martCheckoutHint && <p id={reasonId} role="status" className="text-center text-xs text-muted-foreground">{martCheckoutHint}</p>}
+      <Button type="submit" size="lg" variant="crunch"
+        className="h-12 w-full font-culinary-heading text-base"
+        aria-describedby={martCheckoutHint ? reasonId : undefined}
+        disabled={!selectedBU || isSubmitting || pendingOrder !== null || !storeIsOpen || !canPlaceDelivery || !!martCheckoutHint}>
+        {isSubmitting ? (
+          <><Loader2 className="mr-2 h-5 w-5 animate-spin" />{paymentStatus === "processing_payment" ? "Processing Payment…" : "Processing…"}</>
+        ) : pendingOrder !== null ? "Payment Pending"
+          : !storeIsOpen ? "Store is Closed"
+          : martCheckoutHint ? "Complete delivery details to pay"
+          : !canPlaceKitchenDelivery ? "Check your Kitchen delivery location"
+          : effectiveDeliveryType === "outside_area" ? "Request Delivery Quote"
+          : <><CreditCard className="mr-2 h-5 w-5" />Pay {formatCurrency(pricing.total)}</>}
+      </Button>
+    </>
+  );
+
   return (
     <div className="min-h-screen culinary-canvas">
       {/* Frosted breadcrumb strip — real checkout info only */}
@@ -1968,7 +2072,8 @@ export default function CheckoutPage() {
           </div>
           <h1 className="font-culinary-heading text-2xl font-bold tracking-tight sm:text-3xl">Checkout</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Complete your order details below
+            {selectedBU ? `${selectedBU.name} · ${isMartPincodeMode ? "Pan-India Courier · 3–5 business days" : "Local Delivery · 30–45 mins"}` : "Choose a store to continue."}
+            {isMixedCart && " MB Kitchen and MB Mart are checked out separately."}
           </p>
         </motion.div>
 
@@ -2081,13 +2186,13 @@ export default function CheckoutPage() {
           </motion.div>
         )}
 
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} className="pb-28 lg:pb-0">
           <div className="grid gap-8 lg:grid-cols-[1fr_380px]">
             {/* ================================================================ */}
             {/* MIXED CART — BU SELECTION                                         */}
             {/* ================================================================ */}
 
-            {isMixedCart && !selectedCheckoutBU && (
+            {isMixedCart && (
               <div className="lg:col-span-2 space-y-6">
                 <motion.div
                   initial={{ opacity: 0, y: 12 }}
@@ -2115,7 +2220,12 @@ export default function CheckoutPage() {
                         <button
                           key={buId}
                           type="button"
-                          onClick={() => setSelectedCheckoutBU(buId)}
+                          aria-pressed={selectedCheckoutBU === buId}
+                          disabled={isSubmitting || pendingOrder !== null}
+                          onClick={() => {
+                            setSelectedCheckoutBU(buId);
+                            setSearchParams({ store: buId }, { replace: true });
+                          }}
                           className="flex items-start gap-4 rounded-2xl glass-tier-1 border border-border/60 p-5 text-left transition-all hover:border-primary hover:bg-primary/5 hover:ring-1 hover:ring-primary cursor-pointer"
                         >
                           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -2127,6 +2237,9 @@ export default function CheckoutPage() {
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="truncate font-culinary-heading font-bold">{bu?.name ?? "Store"}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {bu?.serviceabilityMode === "pincode_region" ? "Pan-India Courier · 3–5 business days" : "Local Delivery · 30–45 mins"}
+                            </p>
                             <p className="text-xs text-muted-foreground mt-0.5">
                               {buItemCount} item{buItemCount !== 1 ? "s" : ""} · <span className="font-semibold text-foreground">{formatCurrency(buSubtotal)}</span>
                             </p>
@@ -2322,7 +2435,7 @@ export default function CheckoutPage() {
                         <div className="space-y-3">
                           <div className="flex items-center gap-2">
                             <Truck className="h-4 w-4 text-primary" />
-                            <Label className="text-sm font-medium">Home Delivery</Label>
+                            <span className="text-sm font-medium">Pan-India courier</span>
                           </div>
                           <div className="grid gap-2 sm:max-w-xs">
                             <Label htmlFor="destinationPincode">Destination PIN Code <span className="text-destructive">*</span></Label>
@@ -2336,57 +2449,43 @@ export default function CheckoutPage() {
                               placeholder="e.g. 500001"
                               maxLength={6}
                               aria-invalid={!!showFieldError("destinationPincode")}
-                              aria-describedby={showFieldError("destinationPincode") ? "destinationPincode-error" : undefined}
+                              aria-describedby={showFieldError("destinationPincode") ? "mart-pin-status destinationPincode-error" : "mart-pin-status"}
                               className={cn(showFieldError("destinationPincode") && "border-destructive focus-visible:ring-destructive/20")}
                             />
                             {showFieldError("destinationPincode") && (
                               <p id="destinationPincode-error" role="alert" className="text-xs text-destructive">{showFieldError("destinationPincode")}</p>
                             )}
                           </div>
-                          {form.destinationPincode.length === 6 && (
-                            <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                              {martDelivery !== undefined ? (martDelivery.available ? (
-                                <>
-                                  <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                                  <span>Delivery available</span>
-                                </>
-                              ) : true && martDelivery.reason ? (
-                                <span>{getMartDeliveryErrorMessage(martDelivery.reason)}</span>
-                              ) : martDelivery === undefined && form.destinationPincode.length > 0 ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <span>Enter a valid 6-digit pincode</span>
-                              )) : null}
-                            </div>
-                          )}
-                          {form.destinationPincode && checkMartPincodeFormat(form.destinationPincode) && martDelivery !== undefined && (
-                            <div className={cn(
-                              "flex items-center gap-2 rounded-lg px-3 py-2 text-sm",
-                              martDelivery.available
-                                ? "bg-green-50 text-green-800 dark:bg-green-950/30 dark:text-green-200"
-                                : "bg-red-50 text-red-800 dark:bg-red-950/30 dark:text-red-200"
-                            )}>
-                              {martDelivery.available ? (
-                                <>
-                                  <CheckCircle2 className="h-4 w-4" />
-                                  <span>Delivery available to {form.destinationPincode}</span>
-                                </>
-                              ) : (
-                                <>
-                                  <AlertTriangle className="h-4 w-4" />
-                                  <span>{getMartDeliveryErrorMessage(martDelivery.reason)}</span>
-                                </>
-                              )}
-                            </div>
-                          )}
-                          <p className="text-xs text-muted-foreground">
-                            Shipping charges will be calculated at checkout based on your location.
+                          <p id="mart-pin-status" role="status" className="text-xs text-muted-foreground">
+                            {!martPinValid ? MART_PIN_PROMPT : martDelivery === undefined
+                              ? "Checking courier availability and shipping fee…"
+                              : martDelivery.available ? "Courier delivery available." : getMartDeliveryErrorMessage(martDelivery.reason)}
                           </p>
+                          {martPinValid && martDelivery?.available && (
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <div className="space-y-1">
+                                <Label htmlFor="destinationCity">City <span className="text-destructive">*</span></Label>
+                                <Input id="destinationCity" autoComplete="address-level2" maxLength={100}
+                                  value={form.destinationCity} onChange={(event) => updateField("destinationCity", event.target.value)} />
+                              </div>
+                              <div className="space-y-1">
+                                <Label htmlFor="destinationState">State <span className="text-destructive">*</span></Label>
+                                <Input id="destinationState" autoComplete="address-level1" maxLength={100}
+                                  value={form.destinationState} onChange={(event) => updateField("destinationState", event.target.value)} />
+                              </div>
+                            </div>
+                          )}
                         </div>
                       ) : (
                       /* Kitchen Delivery Type Selection — Local vs Outside Area */
                       <div className="space-y-2">
                         <Label>Delivery Area</Label>
+                        <p className="text-xs text-muted-foreground">
+                          {selectedBU?.deliveryRadiusKm ? `Local delivery within ${selectedBU.deliveryRadiusKm} km of the kitchen. ` : "Kitchen delivery is limited to the configured local area. "}
+                          {deliveryPolicy?.feeType === "fixed" && deliveryPolicy.fixedFee !== undefined
+                            ? "Distance determines availability. The local fee is flat within that area, and ₹0 means free delivery."
+                            : "Confirm your location to check availability and fees."}
+                        </p>
                         <RadioGroup
                           value={effectiveDeliveryType ?? "local"}
                           onValueChange={(val) =>
@@ -2437,7 +2536,7 @@ export default function CheckoutPage() {
                               ) : (
                                 <p className="text-xs text-muted-foreground">
                                   {deliveryPolicy?.fixedFee !== undefined
-                                    ? `${formatCurrency(deliveryPolicy.fixedFee)}${deliveryPolicy.estimatedMinutes ? ` \u00B7 ~${deliveryPolicy.estimatedMinutes} min` : ""}`
+                                    ? `${(deliveryPolicy.fixedFee === 0 ? "Free" : formatCurrency(deliveryPolicy.fixedFee))}${deliveryPolicy.estimatedMinutes ? ` \u00B7 ~${deliveryPolicy.estimatedMinutes} min` : ""}`
                                     : "Delivery available"}
                                   {deliveryPolicy?.minimumOrder ? ` \u00B7 Min ${formatCurrency(deliveryPolicy.minimumOrder)}` : ""}
                                   {deliveryPolicy?.freeDeliveryThreshold ? ` \u00B7 Free above ${formatCurrency(deliveryPolicy.freeDeliveryThreshold)}` : ""}
@@ -2446,7 +2545,7 @@ export default function CheckoutPage() {
                             </div>
                             {deliveryPolicy?.fixedFee !== undefined && (
                               <span className="text-sm font-semibold">
-                                {pricing.freeDelivery ? "Free" : formatCurrency(deliveryPolicy.fixedFee)}
+                                {pricing.freeDelivery || deliveryPolicy.fixedFee === 0 ? "Free" : formatCurrency(deliveryPolicy.fixedFee)}
                               </span>
                             )}
                           </label>
@@ -2454,13 +2553,14 @@ export default function CheckoutPage() {
                            {/* Outside Local Area */}
                            <label
                              className={cn(
-                               "flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-all sm:p-4",
+                               "flex items-center gap-3 rounded-xl border p-3 transition-all sm:p-4",
+                               isKitchenLocalOnly ? "cursor-not-allowed border-border/40 bg-secondary/30" :
                                effectiveDeliveryType === "outside_area"
                                  ? "border-primary bg-primary/5 shadow-sm ring-1 ring-primary"
                                  : "border-border/60 bg-card hover:border-border"
                              )}
                            >
-                            <RadioGroupItem value="outside_area" className="sr-only" />
+                            <RadioGroupItem value="outside_area" disabled={isKitchenLocalOnly} className="sr-only" />
                             <div
                               className={cn(
                                 "flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
@@ -2474,10 +2574,12 @@ export default function CheckoutPage() {
                             <div className="flex-1">
                               <p className="text-sm font-medium">Outside Local Area</p>
                               <p className="text-xs text-muted-foreground">
-                                Delivery charge confirmed separately \u00B7 We&apos;ll arrange delivery
+                                {isKitchenLocalOnly
+                                  ? "Delivery is unavailable outside the Kitchen radius. Choose pickup if you’re farther away."
+                                  : "Request a separate delivery quote · No online payment until you accept the quote"}
                               </p>
                             </div>
-                            <span className="text-sm text-muted-foreground">Quote</span>
+                            <span className="text-sm text-muted-foreground">{isKitchenLocalOnly ? "Unavailable" : "Quote"}</span>
                           </label>
                         </RadioGroup>
                       </div>
@@ -2499,7 +2601,7 @@ export default function CheckoutPage() {
                             <div className="flex justify-between">
                               <span>Delivery fee</span>
                               <span className={cn("font-medium", pricing.freeDelivery ? "text-emerald-600" : "text-foreground")}>
-                                {pricing.freeDelivery ? "Free" : formatCurrency(deliveryPolicy.fixedFee ?? 0)}
+                                {deliveryPolicy.fixedFee === undefined ? "Confirmed at checkout" : pricing.freeDelivery || deliveryPolicy.fixedFee === 0 ? "Free" : formatCurrency(deliveryPolicy.fixedFee)}
                               </span>
                             </div>
                             {deliveryPolicy.estimatedMinutes && (
@@ -2519,7 +2621,7 @@ export default function CheckoutPage() {
                             )}
                             {deliveryPolicy.freeDeliveryThreshold && (
                               <div className="flex justify-between">
-                                <span>Free delivery above</span>
+                                <span>Free delivery from</span>
                                 <span className="font-medium text-foreground">{formatCurrency(deliveryPolicy.freeDeliveryThreshold)}</span>
                               </div>
                             )}
@@ -3087,16 +3189,19 @@ export default function CheckoutPage() {
                         ? effectiveDeliveryType === "outside_area"
                           ? "To be confirmed"
                           : isMartPincodeMode
-                            ? martDelivery === undefined
-                              ? "Calculating..."
+                            ? !martPinValid
+                              ? "Enter PIN code"
+                              : martDelivery === undefined
+                              ? "Checking shipping…"
                               : !martDelivery.available
                                 ? "Unavailable"
                                 : pricing.freeDelivery
                                   ? "Free"
-                                  : formatCurrency(pricing.deliveryFee)
-                            : pricing.freeDelivery
+                                  : pricing.deliveryFee === 0 ? "Free" : formatCurrency(pricing.deliveryFee)
+                            : pricing.freeDelivery || (deliveryPolicy?.feeType === "fixed" && deliveryPolicy.fixedFee === 0)
                               ? "Free"
-                              : formatCurrency(pricing.deliveryFee)
+                              : !deliveryPolicy || deliveryPolicy.feeType !== "fixed"
+                                ? "Confirmed at checkout" : formatCurrency(pricing.deliveryFee)
                         : "Free"}
                     </span>
                   </div>
@@ -3160,58 +3265,9 @@ export default function CheckoutPage() {
                   </p>
                 )}
 
-                {/* Submit */}
-                <Button
-                  type="submit"
-                  size="lg"
-                  variant="crunch"
-                  className={cn(
-                    "h-12 w-full font-culinary-heading text-base transition-all",
-                    isSubmitting && "opacity-80"
-                  )}
-                  disabled={
-                    isSubmitting || pendingOrder !== null || !storeIsOpen || !canPlaceDelivery ||
-                    // Mart: disable while delivery resolution loads or if unavailable
-                    (isMartPincodeMode && form.orderType === "delivery" && (
-                      martDelivery === undefined ||
-                      !martDelivery.available
-                    ))
-                  }
-                >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                      {paymentStatus === "processing_payment"
-                        ? "Processing Payment..."
-                        : paymentStatus === "creating_order"
-                          ? "Creating Order..."
-                          : "Processing..."}
-                    </>
-                  ) : pendingOrder !== null ? (
-                    "Payment Pending"
-                  ) : !storeIsOpen ? (
-                    "Store is Closed"
-                  ) : !canPlaceDelivery ? (
-                    !canPlaceKitchenDelivery ? `${kitchenServiceability?.buName ?? "Store"} Delivery Not Available` : "Delivery Not Available"
-                  ) : isMartPincodeMode && form.orderType === "delivery" && martDelivery === undefined ? (
-                    <>
-                      <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                      Calculating Shipping...
-                    </>
-                  ) : isMartPincodeMode && form.orderType === "delivery" && martDelivery && !martDelivery.available ? (
-                    getMartDeliveryErrorMessage(martDelivery.reason)
-                  ) : effectiveDeliveryType === "outside_area" ? (
-                    <>
-                      <MessageCircle className="mr-2 h-5 w-5" />
-                      Request Delivery Quote
-                    </>
-                  ) : (
-                    <>
-                      <CreditCard className="mr-2 h-5 w-5" />
-                      Pay {formatCurrency(pricing.total)}
-                    </>
-                  )}
-                </Button>
+                <div className="hidden space-y-1 lg:block">
+                  {renderSubmit("checkout-blocked-desktop")}
+                </div>
 
                 {!canPlaceKitchenDelivery && (
                   <p className="text-center text-xs text-red-600">
@@ -3220,18 +3276,6 @@ export default function CheckoutPage() {
                       : kitchenServiceability?.reason === "NEAR_BOUNDARY_APPROXIMATE"
                         ? "Your PIN is near the delivery boundary. Please use GPS or enter your full address."
                         : `${kitchenServiceability?.buName ?? "Store"} does not deliver to this location. Change location, choose pickup, or remove ${kitchenServiceability?.buName ?? "Store"} items.`}
-                  </p>
-                )}
-
-                {isMartPincodeMode && !canPlaceMartDelivery && form.orderType === "delivery" && (
-                  <p className="text-center text-xs text-red-600">
-                    {!form.destinationPincode
-                      ? "Enter a destination pincode to check delivery availability."
-                      : !checkMartPincodeFormat(form.destinationPincode)
-                        ? "Enter a valid 6-digit pincode."
-                        : martDelivery && !martDelivery.available
-                          ? getMartDeliveryErrorMessage(martDelivery.reason)
-                          : "Checking delivery availability..."}
                   </p>
                 )}
 
@@ -3244,12 +3288,25 @@ export default function CheckoutPage() {
                 )}
 
                 <p className="text-center text-[10px] text-muted-foreground">
-                  By placing this order, you agree to our terms of service.
+                  <Link className="underline" to={ROUTES.POLICY.TERMS}>Terms of service</Link>
+                  {" · "}
+                  <Link className="underline" to={ROUTES.POLICY.REFUND}>Return &amp; Refund Policy</Link>
+                </p>
+                <p className="text-center text-xs text-muted-foreground">
+                  {isMartPincodeMode ? "Replacement or refund available for damaged or leaking jars and bottles." : "Hot Kitchen food cannot be returned."}
+                </p>
+                <p className="flex items-center justify-center gap-1 rounded-full bg-secondary px-3 py-1 text-center text-xs font-medium">
+                  <BadgeCheck aria-hidden="true" className="h-4 w-4 shrink-0" /> Secured by Razorpay (UPI, Cards, NetBanking)
                 </p>
               </motion.div>
             </div>
             )}
           </div>
+          {(!isMixedCart || selectedCheckoutBU) && (
+            <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px))] z-40 space-y-1 border-t bg-background px-3 py-2 shadow-sm lg:hidden">
+              {renderSubmit("checkout-blocked-mobile")}
+            </div>
+          )}
         </form>
         </div>
       </div>

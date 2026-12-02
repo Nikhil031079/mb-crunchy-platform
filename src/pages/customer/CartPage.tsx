@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 import { useQuery } from "convex/react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -9,11 +9,9 @@ import {
   ArrowRight,
   ShoppingBag,
   ImageOff,
-  Truck,
   Sparkles,
   Tag,
   CheckCircle2,
-  Clock,
   AlertTriangle,
   X,
   UtensilsCrossed,
@@ -25,7 +23,7 @@ import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 import { SITE_NAME, ROUTES } from "@/constants";
 import { cn } from "@/lib/utils";
-import { filterCatalogItemIds, formatCurrency, checkKitchenServiceability } from "@/utils";
+import { filterCatalogItemIds, formatCurrency, checkKitchenServiceability, checkMartPincodeFormat } from "@/utils";
 import { getActiveVariants } from "@/utils/product-variants";
 
 // Hooks
@@ -50,7 +48,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Progress } from "@/components/ui/progress";
 
-import type { BusinessUnit, DeliveryPolicy, BusinessUnitSettings, CartItem, CatalogItem, InventoryItem, Product } from "@/types";
+import type { BusinessUnit, DeliveryPolicy, CartItem, CatalogItem, InventoryItem, Product } from "@/types";
 import type { CardProduct } from "@/components/customer/ProductCard";
 
 // ============================================================================
@@ -84,7 +82,6 @@ function resolveCurrentLinePrice(
 }
 
 export default function CartPage() {
-  const navigate = useNavigate();
   const { cart, updateQuantity, updateVariant, removeItem, clearCart, itemCount, addItem, dismissNotice, applyMealDeal, allocateExistingMealDeal, removeMealDeal } = useCart();
   const addToCart = useAddToCart();
 
@@ -103,14 +100,6 @@ export default function CartPage() {
   useEffect(() => {
     document.title = `Cart${itemCount > 0 ? ` (${itemCount})` : ""} | ${SITE_NAME}`;
   }, [itemCount]);
-
-  // Fetch BU settings for free delivery threshold
-  // Use first item's businessUnitId as fallback when businessUnitIds is empty
-  const primaryBusinessUnitId = useMemo(() => {
-    if (cart.businessUnitIds.length > 0) return cart.businessUnitIds[0];
-    if (cart.items.length > 0) return cart.items[0].businessUnitId;
-    return null;
-  }, [cart.businessUnitIds, cart.items]);
 
   // ── PHASE 24P: Multi-BU Meal Deal loading ──
   // Derive distinct Business Unit IDs from cart items.
@@ -197,13 +186,6 @@ export default function CartPage() {
     [pendingMealDeal, applyMealDeal],
   );
 
-  const buSettings = useQuery(
-    api.settings.getBusinessUnitSettings,
-    primaryBusinessUnitId
-      ? { businessUnitId: primaryBusinessUnitId as any }
-      : "skip",
-  ) as BusinessUnitSettings | null | undefined;
-
   const deliveryPolicy = useQuery(
     api.deliveryPolicies.getActivePolicy,
   ) as DeliveryPolicy | null | undefined;
@@ -286,20 +268,6 @@ export default function CartPage() {
   );
   const recommendedCategorySlugs = useProductCategorySlugs(recommendedViewItems);
   const recommendedDefaultVariantNames = useDefaultVariantNames(recommendedViewItems);
-  // Free delivery threshold — check delivery policy first, fall back to BU settings
-  const freeDeliveryThreshold = useMemo(() => {
-    const policyThreshold = deliveryPolicy?.freeDeliveryThreshold;
-    const buThreshold = buSettings?.freeDeliveryThreshold;
-    return policyThreshold ?? buThreshold ?? null;
-  }, [deliveryPolicy, buSettings]);
-
-  const freeDeliveryProgress = useMemo(() => {
-    if (!freeDeliveryThreshold) return null;
-    const progress = Math.min(100, (cart.subtotal / freeDeliveryThreshold) * 100);
-    const remaining = Math.max(0, freeDeliveryThreshold - cart.subtotal);
-    return { progress, remaining, reached: remaining <= 0 };
-  }, [freeDeliveryThreshold, cart.subtotal]);
-
   // Calculate total savings from compare-at-price
   const savingsInfo = useMemo(() => {
     let totalSaved = 0;
@@ -341,13 +309,28 @@ export default function CartPage() {
 
   // Kitchen serviceability for cart warning
   const customerLocation = useLocationStore();
-  const activeBUsForSvc = useQuery(api.businessUnits.getActive) as BusinessUnit[] | undefined;
+
+  const martGroup = groupedItems.find(({ businessUnitId }) => {
+    const store = buInfoById.get(businessUnitId);
+    return store?.serviceabilityMode === "pincode_region" || store?.slug === "mb-mart";
+  });
+  const martPin = customerLocation.location?.zipCode?.trim() ?? "";
+  const martQuote = useQuery(
+    api.shippingRates.resolveMartDelivery,
+    martGroup && checkMartPincodeFormat(martPin) ? {
+      businessUnitId: martGroup.businessUnitId as Id<"businessUnits">,
+      destinationPincode: martPin,
+      items: martGroup.items.map(({ catalogItemId, variantName, quantity }) => ({
+        catalogItemId: catalogItemId as Id<"catalogItems">, variantName, quantity,
+      })),
+    } : "skip",
+  );
 
   const kitchenServiceability = useMemo(() => {
-    if (!activeBUsForSvc || cart.items.length === 0) return null;
+    if (!activeBUs || cart.items.length === 0) return null;
     // Check each BU in the cart that has delivery origin configured
-    for (const bu of activeBUsForSvc) {
-      if (!bu.enableDelivery) continue;
+    for (const bu of activeBUs) {
+      if (!bu.enableDelivery || bu.serviceabilityMode === "pincode_region") continue;
       if (bu.originLatitude === undefined || bu.originLongitude === undefined) continue;
       const hasKitchenItems = cart.items.some((item) => item.businessUnitId === bu._id);
       if (!hasKitchenItems) continue;
@@ -355,7 +338,7 @@ export default function CartPage() {
       if (!svc.serviceable) return { buName: bu.name, ...svc };
     }
     return null;
-  }, [activeBUsForSvc, cart.items, customerLocation.location]);
+  }, [activeBUs, cart.items, customerLocation.location]);
 
   // ==========================================================================
   // Empty Cart
@@ -388,7 +371,7 @@ export default function CartPage() {
   // ==========================================================================
 
   return (
-    <div className="min-h-screen culinary-canvas">
+    <div className="min-h-screen culinary-canvas pb-16 lg:pb-0">
       {/* Frosted breadcrumb strip — real cart info only */}
       <div className="border-b border-white/60 bg-white/40 backdrop-blur-md">
         <div className="mx-auto max-w-7xl px-4 py-2.5 sm:px-6 lg:px-8">
@@ -431,6 +414,10 @@ export default function CartPage() {
           </Button>
         </motion.div>
 
+        <p className="mb-5 rounded-xl border bg-card px-4 py-3 text-sm">
+          MB Kitchen and MB Mart check out separately. Choose a store to pay for its items first.
+        </p>
+
         {/* Kitchen Serviceability Warning */}
         {kitchenServiceability && (
           <motion.div
@@ -450,73 +437,6 @@ export default function CartPage() {
                 </p>
               </div>
             </div>
-          </motion.div>
-        )}
-
-        {/* ================================================================ */}
-        {/* FREE DELIVERY PROGRESS BAR                                      */}
-        {/* ================================================================ */}
-        {freeDeliveryProgress && (
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3, delay: 0.05 }}
-            className={cn(
-              "mb-6 rounded-2xl glass-tier-1 border p-4 sm:p-5",
-              freeDeliveryProgress.reached
-                ? "border-emerald-200 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/30"
-                : "border-border/60"
-            )}
-          >
-            <div className="flex items-center gap-3 mb-2.5">
-              <div
-                className={cn(
-                  "flex h-8 w-8 items-center justify-center rounded-lg",
-                  freeDeliveryProgress.reached
-                    ? "bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40"
-                    : "bg-primary/10 text-primary"
-                )}
-              >
-                {freeDeliveryProgress.reached ? (
-                  <CheckCircle2 className="h-4 w-4" />
-                ) : (
-                  <Truck className="h-4 w-4" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="font-culinary-heading text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Free delivery milestone
-                </p>
-                {freeDeliveryProgress.reached ? (
-                  <p className="mt-0.5 text-sm font-semibold text-emerald-700 dark:text-emerald-300">
-                    You&apos;ve unlocked free delivery!
-                  </p>
-                ) : (
-                  <p className="mt-0.5 text-sm font-medium">
-                    Add{" "}
-                    <span className="inline-flex items-center gap-1 rounded-full border border-primary/20 bg-primary/10 text-primary px-2 py-0.5 text-xs font-bold">
-                      {formatCurrency(freeDeliveryProgress.remaining)}
-                    </span>{" "}
-                    more for free delivery
-                  </p>
-                )}
-              </div>
-              <div className="shrink-0 text-right">
-                <p className="font-culinary-heading text-sm font-bold tabular-nums">
-                  {Math.round(freeDeliveryProgress.progress)}%
-                </p>
-                <p className="text-[10px] text-muted-foreground">
-                  of {formatCurrency(freeDeliveryThreshold!)}
-                </p>
-              </div>
-            </div>
-            <Progress
-              value={freeDeliveryProgress.progress}
-              className={cn(
-                "h-2",
-                freeDeliveryProgress.reached && "[&>div]:bg-emerald-500"
-              )}
-            />
           </motion.div>
         )}
 
@@ -640,6 +560,17 @@ export default function CartPage() {
               const buName = bu?.name ?? "Store";
               const groupCount = group.items.reduce((sum, item) => sum + item.quantity, 0);
               const groupSubtotal = group.items.reduce((sum, item) => sum + item.totalPrice, 0);
+              const isMart = bu?.serviceabilityMode === "pincode_region" || bu?.slug === "mb-mart";
+              const isKitchen = bu?.slug === "mb-kitchen" || bu?.serviceabilityMode === "coordinate_radius";
+              const kitchenPolicy = isKitchen && deliveryPolicy?.feeType === "fixed" ? deliveryPolicy : null;
+              const threshold = kitchenPolicy?.freeDeliveryThreshold ?? 0;
+              const groupSavings = (cart.appliedMealDeals ?? [])
+                .filter((deal) => deal.businessUnitId === group.businessUnitId)
+                .reduce((sum, deal) => sum + deal.savings * deal.quantity, 0);
+              const qualifyingAmount = Math.max(0, groupSubtotal - groupSavings);
+              const remaining = Math.max(0, threshold - qualifyingAmount);
+              const deliveryFee = kitchenPolicy?.fixedFee;
+              const isFree = deliveryFee === 0 || (threshold > 0 && remaining === 0);
               const groupUnserviceable = !!bu && kitchenServiceability?.buName === bu.name;
               return (
                 <section
@@ -655,10 +586,43 @@ export default function CartPage() {
                       <h2 className="truncate font-culinary-heading text-base font-bold tracking-tight">
                         {buName}
                       </h2>
+                      {(isKitchen || isMart) && (
+                        <p className="text-xs font-medium text-muted-foreground">
+                          {isMart ? "Pan-India Courier · 3–5 business days" : "Local Delivery · 30–45 mins"}
+                        </p>
+                      )}
                       <p className="text-xs text-muted-foreground">
                         {groupCount} item{groupCount !== 1 ? "s" : ""} · {formatCurrency(groupSubtotal)}
                       </p>
                     </div>
+                  </div>
+                  <div className="space-y-2 rounded-xl bg-secondary/40 px-3 py-3 text-xs">
+                    <p>
+                      {isMart
+                        ? martQuote?.available && martQuote.shippingCharge !== undefined
+                          ? `Estimated courier fee to ${martPin}: ${martQuote.shippingCharge === 0 ? "Free" : formatCurrency(martQuote.shippingCharge)}`
+                          : "Enter a 6-digit PIN code at checkout to see your courier fee."
+                        : groupUnserviceable
+                          ? "Delivery fee depends on a serviceable local address."
+                          : isFree
+                            ? "Free local delivery for this store"
+                            : deliveryFee !== undefined
+                              ? `Local delivery fee: ${formatCurrency(deliveryFee)}`
+                              : "Delivery fee confirmed at checkout."}
+                    </p>
+                    {threshold > 0 && deliveryFee !== 0 && (
+                      <>
+                        <p>{remaining > 0
+                          ? `Add ${formatCurrency(remaining)} from this store to reach free delivery.`
+                          : groupUnserviceable
+                            ? "Your items qualify for free delivery at a serviceable Kitchen address."
+                            : `Free-delivery threshold of ${formatCurrency(threshold)} reached.`}</p>
+                        <Progress value={Math.min(100, qualifyingAmount / threshold * 100)} aria-label={`${buName} free delivery progress`} />
+                      </>
+                    )}
+                    <Button asChild variant="outline" size="sm">
+                      <Link to={`${ROUTES.CHECKOUT}?store=${encodeURIComponent(group.businessUnitId)}`}>Checkout {buName}</Link>
+                    </Button>
                   </div>
                   {groupUnserviceable && (
                     <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
@@ -1026,29 +990,6 @@ export default function CartPage() {
                     </span>
                   </div>
                 )}
-                {cart.deliveryFee > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Delivery Fee</span>
-                    <span className="font-medium">{formatCurrency(cart.deliveryFee)}</span>
-                  </div>
-                )}
-                {freeDeliveryProgress?.reached && (
-                  <div className="flex justify-between text-emerald-600">
-                    <span className="flex items-center gap-1">
-                      <Truck className="h-3 w-3" />
-                      Free Delivery
-                    </span>
-                    <span className="font-medium line-through text-muted-foreground">
-                      {formatCurrency(buSettings?.deliveryFee ?? 0)}
-                    </span>
-                  </div>
-                )}
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Clock className="h-4 w-4" />
-                  <span>
-                    Estimated delivery: {deliveryPolicy?.estimatedMinutes ? `~${deliveryPolicy.estimatedMinutes} min` : "30-45 minutes"}
-                  </span>
-                </div>
                 {cart.tax > 0 && (
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Tax</span>
@@ -1060,19 +1001,15 @@ export default function CartPage() {
               <Separator />
 
               <div className="flex items-baseline justify-between">
-                <span className="font-culinary-heading text-base font-bold">Total</span>
-                <span className="font-culinary-heading text-2xl font-extrabold tracking-tight">{formatCurrency(cart.total)}</span>
+                <span className="font-culinary-heading text-base font-bold">Estimated cart total before delivery</span>
+                <span className="font-culinary-heading text-2xl font-extrabold tracking-tight">{formatCurrency(Math.max(0, cart.subtotal - cart.discount - (cart.mealDealSavings ?? 0) + cart.tax))}</span>
               </div>
 
-              {/* Checkout CTA */}
-              <Button
-                size="lg"
-                variant="crunch"
-                className="h-12 w-full gap-2 font-culinary-heading"
-                onClick={() => navigate(ROUTES.CHECKOUT)}
-              >
-                Proceed to Checkout
-                <ArrowRight className="h-4 w-4" />
+              <Button asChild size="lg" variant="crunch" className="h-12 w-full gap-2 font-culinary-heading">
+                <Link to={ROUTES.CHECKOUT}>
+                  {groupedItems.length > 1 ? "Choose Store to Checkout" : "Proceed to Checkout"}
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
               </Button>
 
               <p className="text-center text-[10px] text-muted-foreground">
@@ -1080,6 +1017,11 @@ export default function CartPage() {
               </p>
             </div>
           </div>
+        </div>
+
+        <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px))] z-40 flex items-center justify-between gap-3 border-t bg-background p-3 shadow-sm lg:hidden">
+          <span className="text-sm font-semibold">{itemCount} {itemCount === 1 ? "item" : "items"}</span>
+          <Button asChild variant="crunch"><Link to={ROUTES.CHECKOUT}>{groupedItems.length > 1 ? "Choose Store" : "Checkout"}</Link></Button>
         </div>
 
         {/* ================================================================ */}

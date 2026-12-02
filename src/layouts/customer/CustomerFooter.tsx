@@ -99,7 +99,7 @@ export function CustomerFooter({
               <span className="font-culinary-heading text-lg font-bold tracking-tight">{siteName}</span>
             </Link>
             <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
-              {siteDescription || "Fresh food & grocery delivered fast. One cart, one checkout, one delivery."}
+              {siteDescription || "Local hot food from MB Kitchen and pan-India courier delivery from MB Mart."}
             </p>
 
             {/* Social Links */}
