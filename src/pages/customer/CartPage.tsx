@@ -1124,6 +1124,7 @@ export default function CartPage() {
                   compact
                   onAddToCart={addToCart as (product: CatalogItem | CardProduct) => Promise<void>}
                   defaultVariantName={recommendedDefaultVariantNames.get(item.sourceId)}
+                  foodFacts={recommendedDefaultVariantNames.factsBySourceId.get(item.sourceId)}
                 />
               ))}
             </div>

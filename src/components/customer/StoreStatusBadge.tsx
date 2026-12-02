@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Clock, ChevronDown, ChevronUp } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { isStoreCurrentlyOpen } from "@/utils/store-hours";
 import type { BusinessUnitSettings } from "@/types";
 
 const DAY_NAMES = [
@@ -43,7 +44,17 @@ function formatTime(time: string): string {
 }
 
 function getTodayKey(): string {
-  return DAY_NAMES[new Date().getDay()];
+  const indiaTime = new Date(Date.now() + 19_800_000);
+  return DAY_NAMES[indiaTime.getUTCDay()];
+}
+
+function useLiveSchedule(isOpen: boolean, openingHours?: BusinessUnitSettings["openingHours"]) {
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => refresh((tick) => tick + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return isStoreCurrentlyOpen({ isOpen, openingHours });
 }
 
 // ============================================================================
@@ -61,6 +72,7 @@ export function StoreStatusDot({
   openingHours,
   className,
 }: StoreStatusDotProps) {
+  const openNow = useLiveSchedule(isOpen, openingHours);
   const todayKey = getTodayKey();
   const todayHours = openingHours?.[todayKey];
 
@@ -69,11 +81,11 @@ export function StoreStatusDot({
       <span
         className={cn(
           "inline-block h-2 w-2 rounded-full",
-          isOpen ? "bg-emerald-500" : "bg-red-400"
+          openNow ? "bg-emerald-500" : "bg-red-400"
         )}
       />
-      <span className={isOpen ? "text-emerald-600" : "text-red-500"}>
-        {isOpen ? "Open" : "Closed"}
+      <span className={openNow ? "text-emerald-600" : "text-red-500"}>
+        {openNow ? "Open" : "Closed"}
       </span>
       {todayHours && (
         <span className="hidden sm:inline text-muted-foreground">
@@ -99,6 +111,7 @@ export function StoreStatusBadge({
   openingHours,
   className,
 }: StoreStatusBadgeProps) {
+  const openNow = useLiveSchedule(isOpen, openingHours);
   const todayKey = getTodayKey();
   const todayHours = openingHours?.[todayKey];
 
@@ -108,12 +121,12 @@ export function StoreStatusBadge({
         variant="outline"
         className={cn(
           "text-[10px] font-medium",
-          isOpen
+          openNow
             ? "border-emerald-200 bg-emerald-50 text-emerald-700"
             : "border-red-200 bg-red-50 text-red-600"
         )}
       >
-        {isOpen ? "Open Now" : "Closed"}
+        {openNow ? "Open Now" : "Closed"}
       </Badge>
       {todayHours && (
         <span className="flex items-center gap-1 text-xs text-muted-foreground">

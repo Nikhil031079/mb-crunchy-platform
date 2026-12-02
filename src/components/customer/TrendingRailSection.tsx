@@ -1,3 +1,6 @@
+import { FoodDietMark } from "./FoodDietMark";
+import { useDefaultVariantNames, type ProductCardFacts } from "@/hooks/use-default-variant-names";
+import { foodDiet, foodSize } from "@/utils/storefront-food";
 import { useMemo, useRef, useState, useCallback } from "react";
 import { useQuery } from "convex/react";
 import { ChevronLeft, ChevronRight, ImageOff, TrendingUp } from "lucide-react";
@@ -79,6 +82,8 @@ export function TrendingRailSection({
     }
     return out;
   }, [trending0, trending1]);
+
+  const variants = useDefaultVariantNames(items);
 
   if (businessUnits.length === 0) return null;
 
@@ -163,6 +168,8 @@ export function TrendingRailSection({
               <TrendingMiniCard
                 key={item._id}
                 item={item}
+                  storeSlug={businessUnits.find((store) => store._id === item.businessUnitId)?.slug}
+                  facts={variants.factsBySourceId.get(item.sourceId)}
                 onAdd={handleAddToCart}
                 onOpen={onOpenItemDetails}
               />
@@ -182,8 +189,12 @@ function TrendingMiniCard({
   item,
   onAdd,
   onOpen,
+  storeSlug,
+  facts,
 }: {
   item: CatalogItem;
+  storeSlug?: string;
+  facts?: ProductCardFacts;
   onAdd: (product: CatalogItem | CardProduct) => void | Promise<void>;
   onOpen?: (item: CatalogItem) => void;
 }) {
@@ -201,6 +212,8 @@ function TrendingMiniCard({
   };
 
   const image = item.coverImage || item.thumbnail;
+  const isMart = storeSlug === "mb-mart";
+  const size = foodSize(facts?.variant, item.tags, isMart) ?? (!isMart && facts?.unit === "pcs" ? "1 item" : undefined);
 
   return (
     <div
@@ -211,7 +224,7 @@ function TrendingMiniCard({
       onKeyDown={
         onOpen
           ? (e) => {
-              if (e.key === "Enter" || e.key === " ") {
+              if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                 e.preventDefault();
                 onOpen(item);
               }
@@ -238,7 +251,13 @@ function TrendingMiniCard({
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-xs font-bold">{item.name}</p>
+        <div className="flex items-start gap-1">
+          <FoodDietMark diet={foodDiet(facts?.vegNonVeg, item.tags)} />
+          <p className="line-clamp-2 break-words text-sm font-bold">{item.name}</p>
+        </div>
+        <p className="text-xs font-medium text-foreground/85">
+          {isMart ? "MB Mart · Net size" : "MB Kitchen · Portion"} · {size ?? "Size not listed"}
+        </p>
         <p className="font-culinary-heading text-xs font-black text-culinary-primary">
           {formatCurrency(item.price)}
         </p>
@@ -246,10 +265,10 @@ function TrendingMiniCard({
           type="button"
           onClick={handleQuickAdd}
           disabled={isAdding}
-          aria-label={isAdding ? `Adding ${item.name} to cart` : `Quick add ${item.name} to cart`}
-          className="mt-1 flex items-center gap-0.5 text-[11px] font-bold text-culinary-primary transition-opacity hover:underline disabled:pointer-events-none disabled:opacity-70"
+          aria-label={isAdding ? `Adding ${item.name} to cart` : `Add ${item.name} to cart`}
+          className="mt-1 flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-2 text-xs font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-70"
         >
-          {isAdding ? "Adding\u2026" : "+ Quick Add"}
+          {isAdding ? "Adding\u2026" : "Add to Cart"}
         </button>
       </div>
     </div>

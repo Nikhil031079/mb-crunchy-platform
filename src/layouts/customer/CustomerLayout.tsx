@@ -16,6 +16,8 @@ import type { BusinessUnit, BusinessUnitSettings } from "@/types";
 export interface SupportContact {
   supportPhone?: string;
   supportEmail?: string;
+  supportAddress?: string;
+  fssaiNumber?: string;
   whatsappNumber?: string;
 }
 
@@ -65,8 +67,12 @@ export function CustomerLayout() {
     .filter((bu) => bu.status === "active" && bu.homepageVisible)
     .map((bu) => settingsMap.get(bu._id))
     .find((settings) => settings !== undefined);
+  const kitchen = businessUnits.find((unit) => unit.slug === "mb-kitchen");
+  const kitchenSettings = kitchen ? settingsMap.get(kitchen._id) : undefined;
   const contact: SupportContact = {
-    supportPhone: globalSettings?.supportPhone ?? firstSettings?.phone,
+    supportPhone: globalSettings?.supportPhone ?? kitchenSettings?.phone ?? firstSettings?.phone,
+    supportAddress: kitchenSettings?.address ?? firstSettings?.address ?? globalSettings?.businessProfile?.registeredAddress,
+    fssaiNumber: globalSettings?.businessProfile?.fssaiNumber,
     supportEmail: globalSettings?.supportEmail ?? firstSettings?.email,
     whatsappNumber: globalSettings?.paymentConfig?.whatsappNumber,
   };

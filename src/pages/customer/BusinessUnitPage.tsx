@@ -1,3 +1,4 @@
+import { MART_ORDERING_LABEL } from "@/utils/storefront-food";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery } from "convex/react";
@@ -199,8 +200,9 @@ export default function BusinessUnitPage() {
       : "skip",
   ) as Product[] | undefined;
 
-  const storeIsOpen = buSettings ? isStoreCurrentlyOpen(buSettings) : true;
-  const nextOpenTime = buSettings && !storeIsOpen ? getNextOpenTime(buSettings) : null;
+  const isMartCourier = businessUnit?.slug === "mb-mart" && businessUnit.serviceabilityMode === "pincode_region";
+  const storeIsOpen = buSettings ? isStoreCurrentlyOpen(buSettings, isMartCourier) : true;
+  const nextOpenTime = buSettings && !storeIsOpen && !isMartCourier ? getNextOpenTime(buSettings) : null;
 
   // Kitchen serviceability
   const customerLocation = useLocationStore();
@@ -689,11 +691,13 @@ export default function BusinessUnitPage() {
                 </div>
               )}
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <h1 className="font-culinary-heading text-2xl font-bold tracking-tight md:text-3xl">
                       {bu.name}
                     </h1>
-                  {buSettings && (
+                  {bu.slug === "mb-mart" ? (
+                    <span className="text-xs font-semibold text-foreground/80">{buSettings?.isOpen === false ? "Ordering paused" : MART_ORDERING_LABEL}</span>
+                  ) : bu.slug === "mb-kitchen" && buSettings && (
                     <StoreStatusBadge
                       isOpen={buSettings.isOpen}
                       openingHours={buSettings.openingHours}
@@ -830,6 +834,8 @@ export default function BusinessUnitPage() {
               { mode: "combos" as CatalogMode, label: "Combos" },
               { mode: "partyPacks" as CatalogMode, label: "Party Packs" },
             ] as const
+          ).filter(({ mode }) =>
+            bu.slug !== "mb-mart" || ((mode !== "combos" || enableCombos) && (mode !== "partyPacks" || enablePartyPacks))
           ).map(({ mode, label }) => (
             <button
               key={mode}

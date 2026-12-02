@@ -1,3 +1,4 @@
+import { COD_STATUS, MART_ORDERING_LABEL } from "@/utils/storefront-food";
 import { Link } from "react-router";
 import {
   ChefHat,
@@ -57,7 +58,7 @@ function SocialIconLink({
 export function CustomerFooter({
   businessUnits = [],
   settingsMap,
-  contact: { supportPhone, supportEmail },
+  contact: { supportPhone, supportEmail, supportAddress: address },
   businessProfile,
 }: CustomerFooterProps) {
   const currentYear = new Date().getFullYear();
@@ -72,8 +73,11 @@ export function CustomerFooter({
     .find((s) => s !== undefined);
 
   const socialLinks = firstSettings?.socialLinks;
-  const address = firstSettings?.address;
-  const openingHours = firstSettings?.openingHours;
+  const kitchen = activeBusinessUnits.find((unit) => unit.slug === "mb-kitchen");
+  const mart = activeBusinessUnits.find((unit) => unit.slug === "mb-mart");
+  const kitchenSettings = kitchen && settingsMap?.get(kitchen._id);
+  const martSettings = mart && settingsMap?.get(mart._id);
+  const openingHours = kitchenSettings?.openingHours;
 
   return (
     <footer className="border-t border-white/60 bg-[#FFF8F6] backdrop-blur-xl supports-[backdrop-filter]:bg-white/70 dark:border-white/10 dark:bg-[#241C18] dark:supports-[backdrop-filter]:bg-[#241C18]/80">
@@ -99,7 +103,7 @@ export function CustomerFooter({
               <span className="font-culinary-heading text-lg font-bold tracking-tight">{siteName}</span>
             </Link>
             <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
-              {siteDescription || "Fresh food & grocery delivered fast. One cart, one checkout, one delivery."}
+              {siteDescription || "Fresh food & grocery delivered fast. Kitchen local delivery and Mart pan-India courier."}
             </p>
 
             {/* Social Links */}
@@ -177,7 +181,7 @@ export function CustomerFooter({
               {address && (
                 <li className="flex items-start gap-2.5">
                   <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                  <span className="text-sm text-muted-foreground">{address}</span>
+                  <span className="text-sm text-foreground/80">{address}</span>
                 </li>
               )}
               {!supportPhone && !supportEmail && !address && (
@@ -195,18 +199,17 @@ export function CustomerFooter({
           <div className="space-y-4 lg:col-span-2">
             <h4 className="flex items-center gap-2 font-culinary-heading text-sm font-semibold tracking-tight">
               <Clock className="h-4 w-4 text-accent" />
-              Working Hours
+              Store Hours
             </h4>
-            {openingHours ? (
-              <StoreSchedule openingHours={openingHours} isOpen={!!firstSettings?.isOpen} />
-            ) : (
-              <ul className="space-y-2.5">
-                <li className="text-sm text-muted-foreground">Open all days</li>
-                <li className="text-xs text-muted-foreground/80">
-                  Delivery hours may vary by area
-                </li>
-              </ul>
+            {kitchen && (
+              <div className="space-y-2 text-sm text-foreground/80">
+                <p className="font-semibold text-foreground">MB Kitchen</p>
+                {openingHours ? <StoreSchedule openingHours={openingHours} isOpen={!!kitchenSettings?.isOpen} />
+                  : <p>Check Kitchen for current delivery hours.</p>}
+              </div>
             )}
+            {mart && <p className="text-sm text-foreground/80"><strong>MB Mart</strong><br />
+              {martSettings?.isOpen === false ? "Ordering paused" : MART_ORDERING_LABEL}</p>}
           </div>
         </div>
 
@@ -216,10 +219,11 @@ export function CustomerFooter({
             <p>
               &copy; {currentYear} {siteName}. All rights reserved.
             </p>
+            <p className="font-medium text-foreground/80">{COD_STATUS}</p>
             {(businessProfile?.fssaiNumber || businessProfile?.gstin) && (
               <p className="flex flex-wrap justify-center gap-x-4 gap-y-1 sm:justify-start">
                 {businessProfile?.fssaiNumber && (
-                  <span>FSSAI Lic. No. {businessProfile.fssaiNumber}</span>
+                  <span>FSSAI Licence No. {businessProfile.fssaiNumber}</span>
                 )}
                 {businessProfile?.gstin && (
                   <span>GSTIN: {businessProfile.gstin}</span>

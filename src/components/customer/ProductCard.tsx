@@ -1,3 +1,4 @@
+import { FoodDietMark } from "./FoodDietMark";
 import { useState, useCallback, useMemo, memo } from "react";
 import { Link } from "react-router";
 import { motion } from "framer-motion";
@@ -15,6 +16,8 @@ import {
   buildProductUrl,
 } from "@/utils";
 import { getDefaultActiveVariant } from "@/utils/product-variants";
+import type { ProductCardFacts } from "@/hooks/use-default-variant-names";
+import { foodDiet, foodSize } from "@/utils/storefront-food";
 import { useCart } from "@/stores/cart";
 import { useAuth } from "@/hooks/use-auth";
 import { useBusinessUnitSlugById } from "@/hooks/use-product-routes";
@@ -27,7 +30,7 @@ export type CardProduct = Pick<
   "_id" | "name" | "slug" | "coverImage" | "images" | "variants" | "tags" | "thumbnail"
 > &
   Partial<Pick<Product, "description" | "status" | "featured">> &
-  Partial<{ vegNonVeg: "veg" | "nonveg" }>;
+  Partial<Pick<Product, "vegNonVeg" | "unit">>;
 
 interface ProductCardProps {
   product: CardProduct | CatalogItem;
@@ -62,6 +65,7 @@ interface ProductCardProps {
    * variants always win; this is the fallback.
    */
   defaultVariantName?: string;
+  foodFacts?: ProductCardFacts;
 }
 
 export const ProductCard = memo(function ProductCard({
@@ -80,6 +84,7 @@ export const ProductCard = memo(function ProductCard({
   onOpenItemDetails,
   imageFit = "cover",
   defaultVariantName,
+  foodFacts,
 }: ProductCardProps) {
   const [imageError, setImageError] = useState(false);
   const [hoverImageError, setHoverImageError] = useState(false);
@@ -116,10 +121,6 @@ export const ProductCard = memo(function ProductCard({
   const isBestSeller = normalizedTags.some((t) =>
     ["best-seller", "bestseller", "bestsellers", "top-rated", "popular"].includes(t)
   );
-  const isNewArrival = normalizedTags.some((t) =>
-    ["new", "new-arrival", "newly-added", "just-in"].includes(t)
-  );
-
   const isOutOfStock = stockInfo?.status === "out_of_stock";
   const isLowStock = stockInfo?.status === "low_stock";
 
@@ -139,8 +140,13 @@ export const ProductCard = memo(function ProductCard({
   );
   const cartQuantity = cartItem?.quantity ?? 0;
 
-  // Veg/Non-veg indicator
-  const vegNonVeg = "vegNonVeg" in product ? (product as CardProduct).vegNonVeg as "veg" | "nonveg" | undefined : undefined;
+  const storeSlug = businessUnitSlug ?? "";
+  const isMart = storeSlug === "mb-mart";
+  const isKitchen = storeSlug === "mb-kitchen";
+  const vegNonVeg = foodDiet(("vegNonVeg" in product ? product.vegNonVeg : undefined) ?? foodFacts?.vegNonVeg, tags);
+  const variant = ("variants" in product ? getDefaultActiveVariant(product.variants) : undefined) ?? foodFacts?.variant;
+  const sizeLabel = foodSize(variant, tags, isMart) ??
+    (isKitchen && (("unit" in product ? product.unit : undefined) ?? foodFacts?.unit) === "pcs" ? "1 item" : undefined);
 
   const handleAdd = useCallback(async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -314,7 +320,7 @@ export const ProductCard = memo(function ProductCard({
             )}
 
             {/* Badge stack — top-left */}
-            {(discount > 0 || isBestSeller || isNewArrival) && (
+            {(discount > 0 || isBestSeller) && (
               <div className="pointer-events-none absolute left-0 top-0 z-10 flex flex-col items-start gap-1">
                 {discount > 0 && (
                   <Badge
@@ -331,14 +337,6 @@ export const ProductCard = memo(function ProductCard({
                   >
                     <Star className="h-2.5 w-2.5 fill-current" />
                     Best Seller
-                  </Badge>
-                )}
-                {isNewArrival && (
-                  <Badge
-                    variant="glass"
-                    className="rounded-none rounded-br-lg text-[10px] font-bold px-2 py-1 h-auto"
-                  >
-                    New Arrival
                   </Badge>
                 )}
               </div>
@@ -396,53 +394,6 @@ export const ProductCard = memo(function ProductCard({
               </button>
             )}
 
-            {/* Quick Add — floating circular button (Blinkit-style stepper) */}
-            {onAddToCart && !isOutOfStock && (
-              <div
-                className={cn(
-                  "absolute bottom-2 right-2 z-10",
-                  cartQuantity === 0 &&
-                    "lg:opacity-0 lg:transition-opacity lg:duration-200 lg:group-hover:opacity-100"
-                )}
-              >
-                {cartQuantity === 0 ? (
-                  <button
-                    onClick={handleAdd}
-                    disabled={isAdding}
-                    aria-label={isAdding ? `Adding ${product.name} to cart` : `Add ${product.name} to cart`}
-                    // Culinary glass quick-add disk, 44x44 (Phase 4).
-                    // Add/stepper state machine unchanged.
-                    className="btn-glass btn-culinary-icon flex h-11 w-11 items-center justify-center rounded-full shadow-md transition-all duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-70"
-                  >
-                    {isAdding ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Plus className="h-4 w-4" />
-                    )}
-                  </button>
-                ) : (
-                  <div className="flex h-8 items-center rounded-full bg-emerald-600 text-white shadow-md">
-                    <button
-                      onClick={handleDecrement}
-                      aria-label={`Decrease quantity of ${product.name}`}
-                      className="flex h-full w-7 items-center justify-center rounded-l-full transition-colors hover:bg-emerald-700"
-                    >
-                      <Minus className="h-3.5 w-3.5" />
-                    </button>
-                    <span className="min-w-[1.5rem] text-center text-xs font-bold tabular-nums">
-                      {cartQuantity}
-                    </span>
-                    <button
-                      onClick={handleIncrement}
-                      aria-label={`Increase quantity of ${product.name}`}
-                      className="flex h-full w-7 items-center justify-center rounded-r-full transition-colors hover:bg-emerald-700"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
 
           {/* Content */}
@@ -450,29 +401,12 @@ export const ProductCard = memo(function ProductCard({
             {/* Top row: Veg/Non-veg indicator + Name */}
             <div className="flex items-start gap-1.5">
               {/* Veg/Non-veg indicator */}
-              {vegNonVeg && (
-                <div
-                  className={cn(
-                    "mt-0.5 h-4 w-4 shrink-0 rounded-sm border-[1.5px] p-[2px]",
-                    vegNonVeg === "veg"
-                      ? "border-green-600"
-                      : "border-red-600"
-                  )}
-                  title={vegNonVeg === "veg" ? "Vegetarian" : "Non-Vegetarian"}
-                >
-                  <div
-                    className={cn(
-                      "h-full w-full rounded-full",
-                      vegNonVeg === "veg" ? "bg-green-600" : "bg-red-600"
-                    )}
-                  />
-                </div>
-              )}
+              <FoodDietMark diet={vegNonVeg} />
 
               {/* Name — stretched link: the text is the semantic link and its
                   ::after covers the whole card, so image/body clicks navigate
                   to the canonical PDP while action buttons stay above it */}
-              <h3 className="line-clamp-2 text-[13px] lg:text-lg font-semibold leading-tight lg:leading-snug group-hover:text-culinary-primary transition-colors font-culinary-heading">
+              <h3 className="line-clamp-2 min-w-0 break-words text-sm lg:text-lg font-semibold leading-tight lg:leading-snug group-hover:text-culinary-primary transition-colors font-culinary-heading">
                 {navPath ? (
                   <Link
                     to={navPath}
@@ -487,16 +421,24 @@ export const ProductCard = memo(function ProductCard({
               </h3>
             </div>
 
+            {(isKitchen || isMart) && (
+              <div className="mt-1.5 space-y-0.5 text-xs">
+                <p className="font-semibold text-primary">{isMart ? "MB Mart" : "MB Kitchen"}</p>
+                <p className="font-semibold text-foreground">
+                  {isMart ? "Net size" : "Portion"} · {sizeLabel ?? "Size not listed"}
+                </p>
+              </div>
+            )}
             {/* Description — list mode (existing) */}
             {showDescription && "description" in product && product.description && (
-              <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+              <p className="mt-1 line-clamp-2 text-xs text-foreground/80">
                 {product.description}
               </p>
             )}
 
             {/* Description — desktop grid (Phase 4C, data-driven only) */}
             {!showDescription && "description" in product && product.description && (
-              <p className="mt-1 hidden text-xs leading-relaxed text-muted-foreground lg:line-clamp-2">
+              <p className="mt-1 hidden text-xs leading-relaxed text-foreground/80 lg:line-clamp-2">
                 {product.description}
               </p>
             )}
@@ -527,19 +469,35 @@ export const ProductCard = memo(function ProductCard({
                 )}
               </div>
 
-              {/* Rating — real summary when available, otherwise placeholder */}
-              <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                {rating && rating.count > 0 ? (
-                  <>
-                    <span className="font-semibold text-foreground">{rating.average.toFixed(1)}</span>
-                    <span className="text-muted-foreground/70">({rating.count})</span>
-                  </>
+              {rating && rating.count > 0 && (
+                <div className="flex items-center gap-1 text-[11px] text-foreground/80">
+                  <Star className="h-3 w-3 fill-amber-400 text-amber-600" aria-hidden="true" />
+                  <span className="font-semibold">{rating.average.toFixed(1)}</span>
+                  <span>({rating.count})</span>
+                </div>
+              )}
+            </div>
+
+            {onAddToCart && (
+              <div className="relative z-10 mt-3">
+                {cartQuantity > 0 && !isOutOfStock ? (
+                  <div className="flex items-center justify-between rounded-lg border border-primary text-primary">
+                    <button type="button" onClick={handleDecrement} aria-label={`Decrease quantity of ${product.name}`}
+                      className="flex h-11 w-11 items-center justify-center"><Minus className="h-4 w-4" /></button>
+                    <span className="text-sm font-bold tabular-nums">{cartQuantity}</span>
+                    <button type="button" onClick={handleIncrement} aria-label={`Increase quantity of ${product.name}`}
+                      className="flex h-11 w-11 items-center justify-center"><Plus className="h-4 w-4" /></button>
+                  </div>
                 ) : (
-                  <span className="font-medium text-amber-600 dark:text-amber-400">New</span>
+                  <button type="button" onClick={handleAdd} disabled={isAdding || isOutOfStock}
+                    aria-label={isOutOfStock ? `${product.name} is out of stock` : `Add ${product.name} to cart`}
+                    className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-2 py-1.5 text-xs font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-60">
+                    {isAdding ? <Loader2 className="h-4 w-4 animate-spin" /> : !isOutOfStock && <Plus className="h-4 w-4 shrink-0" />}
+                    {isOutOfStock ? "Out of stock" : "Add to Cart"}
+                  </button>
                 )}
               </div>
-            </div>
+            )}
 
             {/* Low stock hint */}
             {isLowStock && !compact && (

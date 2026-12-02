@@ -1,3 +1,4 @@
+import { KITCHEN_STORE_BADGE, MART_STORE_BADGE } from "@/utils/storefront-food";
 import { useMemo, useCallback } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "convex/react";
@@ -102,6 +103,14 @@ export function BestSellersSection({ businessUnits }: BestSellersSectionProps) {
           size="sm"
         />
         {/* Stitch 4-column desktop grid (Phase 4C); mobile grid unchanged */}
+        <div className="mt-3 flex flex-wrap gap-2">
+          {["mb-kitchen", "mb-mart"].filter((slug) =>
+            bestSellers.some((item) => buSlugsById.get(item.businessUnitId) === slug)).map((slug) => (
+            <span key={slug} className="rounded-full border bg-card px-3 py-1.5 text-xs font-semibold text-foreground">
+              {slug === "mb-kitchen" ? KITCHEN_STORE_BADGE : MART_STORE_BADGE}
+            </span>
+          ))}
+        </div>
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4">
           {bestSellers.map((item, index) => (
             <ProductCard
@@ -113,6 +122,7 @@ export function BestSellersSection({ businessUnits }: BestSellersSectionProps) {
               compact
               onAddToCart={handleAddToCart}
               defaultVariantName={defaultVariantNameBySourceId.get(item.sourceId)}
+              foodFacts={defaultVariantNameBySourceId.factsBySourceId.get(item.sourceId)}
               className={cn(index >= 4 && "hidden sm:block")}
             />
           ))}

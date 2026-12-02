@@ -1,3 +1,4 @@
+import { MART_ORDERING_LABEL } from "@/utils/storefront-food";
 import { useState, useMemo } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { motion, AnimatePresence } from "framer-motion";
@@ -112,6 +113,8 @@ export function CustomerNavbar({
           <button
             type="button"
             onClick={() => setLocationPickerOpen(true)}
+            aria-label="Check your PIN code for local MB Kitchen delivery and pan-India MB Mart shipping"
+            title="Check local Kitchen delivery and pan-India Mart shipping"
             className="hidden md:flex items-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground hover:bg-secondary"
           >
             <MapPin className="h-4 w-4 shrink-0" />
@@ -122,7 +125,7 @@ export function CustomerNavbar({
                   ? customerLocation.location.city
                   : customerLocation.location?.address
                     ? customerLocation.location.address.slice(0, 24)
-                    : "Select location"}
+                    : "Check delivery PIN"}
             </span>
           </button>
 
@@ -144,7 +147,9 @@ export function CustomerNavbar({
                 >
                   <span className="flex items-center gap-1.5">
                     {bu.name}
-                    {settings && (
+                    {bu.slug === "mb-mart" ? (
+                      <span className="text-[11px] text-foreground/80">{settings?.isOpen === false ? "Ordering paused" : MART_ORDERING_LABEL}</span>
+                    ) : bu.slug === "mb-kitchen" && settings && (
                       <StoreStatusDot
                         isOpen={settings.isOpen}
                         openingHours={settings.openingHours}
@@ -286,7 +291,7 @@ export function CustomerNavbar({
                   ? `PIN ${customerLocation.location.zipCode}`
                   : customerLocation.location?.address
                     ? customerLocation.location.address.slice(0, 30)
-                    : "Select delivery location"}
+                    : "Check Kitchen delivery & Mart shipping PIN"}
               </button>
               {activeBusinessUnits.map((bu) => {
                 const settings = settingsMap?.get(bu._id);
@@ -303,7 +308,9 @@ export function CustomerNavbar({
                     )}
                   >
                     <span>{bu.name}</span>
-                    {settings && (
+                    {bu.slug === "mb-mart" ? (
+                      <span className="text-[11px] text-foreground/80">{settings?.isOpen === false ? "Ordering paused" : MART_ORDERING_LABEL}</span>
+                    ) : bu.slug === "mb-kitchen" && settings && (
                       <StoreStatusDot
                         isOpen={settings.isOpen}
                         openingHours={settings.openingHours}

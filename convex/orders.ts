@@ -1157,7 +1157,9 @@ export const create = mutation({
     // Operating rule: reject orders while the store is closed. Mirrors the
     // client-side gate so a stale checkout or a direct API call can't slip an
     // order through outside business hours.
-    if (!isStoreCurrentlyOpen(buSettings)) {
+    const orderStore = await ctx.db.get(effectiveBusinessUnitId);
+    const isMartCourier = orderStore?.slug === "mb-mart" && orderStore.serviceabilityMode === "pincode_region";
+    if (!isStoreCurrentlyOpen(buSettings, isMartCourier)) {
       throw new Error(
         "The store is currently closed. Please try again during business hours.",
       );
@@ -1195,7 +1197,7 @@ export const create = mutation({
     //     incomplete, delivery is NOT accepted.
     // ----------------------------------------------------------------------
     if (args.orderType === "delivery") {
-      const bu = await ctx.db.get(effectiveBusinessUnitId);
+      const bu = orderStore;
       if (bu && bu.enableDelivery) {
         // Legacy compatibility: undefined serviceabilityMode defaults to coordinate_radius
         const mode = bu.serviceabilityMode ?? "coordinate_radius";
