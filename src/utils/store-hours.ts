@@ -62,11 +62,12 @@ function formatTime12(time: string): string {
  *    - Otherwise → closed.
  */
 export function isStoreCurrentlyOpen(
-  settings: Pick<BusinessUnitSettings, "isOpen" | "openingHours">
+  settings: Pick<BusinessUnitSettings, "isOpen" | "openingHours">,
+  acceptOrdersAroundClock = false,
 ): boolean {
   if (!settings.isOpen) return false;
 
-  if (!settings.openingHours) return true;
+  if (acceptOrdersAroundClock || !settings.openingHours) return true;
 
   const { day, minutes: currentMinutes } = getStoreNow();
   const todayKey = DAY_NAMES[day];

@@ -1,3 +1,4 @@
+import { useDefaultVariantNames } from "@/hooks/use-default-variant-names";
 import { useMemo, useCallback } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "convex/react";
@@ -59,6 +60,7 @@ export function MartGridSection({ martBU, onOpenItemDetails }: MartGridSectionPr
   }, [bestSellersRaw, martBU._id]);
 
   const categorySlugBySourceId = useProductCategorySlugs(martItems);
+  const variants = useDefaultVariantNames(martItems);
 
   if (isLoading) {
     return (
@@ -101,6 +103,8 @@ export function MartGridSection({ martBU, onOpenItemDetails }: MartGridSectionPr
             <ProductCard
               key={item._id}
               product={item}
+              foodFacts={variants.factsBySourceId.get(item.sourceId)}
+              defaultVariantName={variants.get(item.sourceId)}
               businessUnitSlug={martBU.slug}
               categorySlug={categorySlugBySourceId.get(item.sourceId)}
               index={index}

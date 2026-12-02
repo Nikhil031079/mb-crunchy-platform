@@ -5,6 +5,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -235,6 +236,7 @@ export function LocationPickerModal({
             <MapPin className="h-5 w-5 text-primary" />
             {currentLocation ? "Change delivery location" : "Select delivery location"}
           </DialogTitle>
+          <DialogDescription>Use your PIN code to check local MB Kitchen availability and pan-India MB Mart shipping.</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3 py-2">

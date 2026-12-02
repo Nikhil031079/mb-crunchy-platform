@@ -185,6 +185,7 @@ function BusinessUnitSection({
                   compact
                   onAddToCart={handleAddToCart}
                   defaultVariantName={defaultVariantNameBySourceId.get(item.sourceId)}
+                  foodFacts={defaultVariantNameBySourceId.factsBySourceId.get(item.sourceId)}
                 />
               ))}
             </div>

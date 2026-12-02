@@ -49,6 +49,14 @@ export function canonicalDefaultVariantName(
   return getDefaultActiveVariant(variants)?.optionValue ?? "Default";
 }
 
+export interface ProductCardFacts {
+  variant?: ProductVariant;
+  vegNonVeg?: string;
+  unit?: string;
+}
+
+type CardVariantNames = Map<string, string> & { factsBySourceId: Map<string, ProductCardFacts> };
+
 /**
  * `catalogItems.sourceId` (= `products._id`) -> canonical default variant
  * name for the given cards.
@@ -60,8 +68,8 @@ export function canonicalDefaultVariantName(
  */
 export function useDefaultVariantNames(
   items: readonly VariantResolvableItem[] | undefined,
-  knownProducts?: readonly Pick<Product, "_id" | "variants">[],
-): Map<string, string> {
+  knownProducts?: readonly Pick<Product, "_id" | "variants" | "vegNonVeg" | "unit">[],
+): CardVariantNames {
   const productSourceIds = useMemo(() => {
     const ids = new Set<string>();
     for (const item of items ?? []) {
@@ -77,18 +85,15 @@ export function useDefaultVariantNames(
     return Array.from(ids).sort();
   }, [items]);
 
-  const resolvedByCaller = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const product of knownProducts ?? []) {
-      map.set(product._id, canonicalDefaultVariantName(product.variants));
-    }
-    return map;
-  }, [knownProducts]);
+  const knownProductIds = useMemo(
+    () => new Set(knownProducts?.map((product) => product._id)),
+    [knownProducts],
+  );
 
   const missingIds = useMemo(
     () =>
-      productSourceIds.filter((id) => !resolvedByCaller.has(id)) as Id<"products">[],
-    [productSourceIds, resolvedByCaller],
+      productSourceIds.filter((id) => !knownProductIds.has(id)) as Id<"products">[],
+    [productSourceIds, knownProductIds],
   );
 
   const fetchedProducts = useQuery(
@@ -97,10 +102,16 @@ export function useDefaultVariantNames(
   ) as Product[] | undefined;
 
   return useMemo(() => {
-    const map = new Map(resolvedByCaller);
-    for (const product of fetchedProducts ?? []) {
+    const map = new Map<string, string>();
+    const factsBySourceId = new Map<string, ProductCardFacts>();
+    for (const product of [...(knownProducts ?? []), ...(fetchedProducts ?? [])]) {
       map.set(product._id, canonicalDefaultVariantName(product.variants));
+      factsBySourceId.set(product._id, {
+        variant: getDefaultActiveVariant(product.variants),
+        vegNonVeg: product.vegNonVeg,
+        unit: product.unit,
+      });
     }
-    return map;
-  }, [resolvedByCaller, fetchedProducts]);
+    return Object.assign(map, { factsBySourceId });
+  }, [fetchedProducts, knownProducts]);
 }

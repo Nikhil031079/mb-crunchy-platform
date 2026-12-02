@@ -1,3 +1,4 @@
+import { MART_ORDERING_LABEL } from "@/utils/storefront-food";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { Link, useParams, useNavigate } from "react-router";
 import { useQuery } from "convex/react";
@@ -125,8 +126,9 @@ export default function CategoryPage() {
     businessUnit?._id ? { businessUnitId: businessUnit._id } : "skip"
   ) as BusinessUnitSettings | null | undefined;
 
-  const storeIsOpen = buSettings ? isStoreCurrentlyOpen(buSettings) : true;
-  const nextOpenTime = buSettings && !storeIsOpen ? getNextOpenTime(buSettings) : null;
+  const isMartCourier = businessUnit?.slug === "mb-mart" && businessUnit.serviceabilityMode === "pincode_region";
+  const storeIsOpen = buSettings ? isStoreCurrentlyOpen(buSettings, isMartCourier) : true;
+  const nextOpenTime = buSettings && !storeIsOpen && !isMartCourier ? getNextOpenTime(buSettings) : null;
 
   const { addItem } = useCart();
 
@@ -544,7 +546,9 @@ const handleAddToCart = useCallback(
 
           {/* Quick stats — store status + the route category's product count */}
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <StoreStatusBadge isOpen={storeIsOpen} openingHours={buSettings?.openingHours} />
+            {bu.slug === "mb-mart" ? (
+              <span className="text-xs font-medium text-foreground/80">{storeIsOpen ? MART_ORDERING_LABEL : "Ordering paused"}</span>
+            ) : bu.slug === "mb-kitchen" ? <StoreStatusBadge isOpen={buSettings?.isOpen ?? true} openingHours={buSettings?.openingHours} /> : null}
             <Badge variant="outline" className="border-border/60 bg-card text-xs">
               <Package className="mr-1 h-3 w-3" />
               {scopedProductCount} product{scopedProductCount === 1 ? "" : "s"}

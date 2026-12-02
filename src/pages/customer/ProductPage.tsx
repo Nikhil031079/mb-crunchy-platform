@@ -1,5 +1,10 @@
+import { FoodDietMark } from "@/components/customer/FoodDietMark";
+import { COD_STATUS, extractionDetails, foodDiet, foodSize, foodTagValue, MART_ORDERING_LABEL } from "@/utils/storefront-food";
+import { useDefaultVariantNames } from "@/hooks/use-default-variant-names";
+import { useAddToCart } from "@/hooks/use-add-to-cart";
+import type { SupportContact } from "@/layouts/customer/CustomerLayout";
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
-import { Link, useParams, useNavigate } from "react-router";
+import { Link, useParams, useNavigate, useOutletContext } from "react-router";
 import { useQuery, useMutation } from "convex/react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -83,6 +88,8 @@ function DetailFact({ label, value }: { label: string; value: string }) {
 }
 
 export default function ProductPage() {
+  const support = useOutletContext<SupportContact>();
+  const addRelatedProduct = useAddToCart();
   const { businessUnitSlug, categorySlug, productSlug } = useParams<{
     businessUnitSlug: string;
     categorySlug: string;
@@ -189,9 +196,11 @@ export default function ProductPage() {
     [relatedItems],
   );
   const categorySlugBySourceId = useProductCategorySlugs(recommendationItems);
+  const relatedVariants = useDefaultVariantNames(relatedItems);
 
-  const storeIsOpen = buSettings ? isStoreCurrentlyOpen(buSettings) : true;
-  const nextOpenTime = buSettings && !storeIsOpen ? getNextOpenTime(buSettings) : null;
+  const isMartCourier = businessUnit?.slug === "mb-mart" && businessUnit.serviceabilityMode === "pincode_region";
+  const storeIsOpen = buSettings ? isStoreCurrentlyOpen(buSettings, isMartCourier) : true;
+  const nextOpenTime = buSettings && !storeIsOpen && !isMartCourier ? getNextOpenTime(buSettings) : null;
 
   // ==========================================================================
   // Derived State
@@ -557,7 +566,17 @@ export default function ProductPage() {
     ["new", "new-arrival", "newly-added", "just-in"].includes(t)
   );
 
-  const vegNonVeg = prod.vegNonVeg === "non-veg" ? "nonveg" : prod.vegNonVeg === "veg" ? "veg" : undefined;
+  const vegNonVeg = foodDiet(prod.vegNonVeg, prod.tags);
+  const martProduct = bu.slug === "mb-mart";
+  const size = foodSize(selectedVariant, prod.tags, martProduct);
+  const publicTags = prod.tags.filter((tag) => !/^(?:extraction|ingredients|shelf life|best before|storage|packaging|portion)\s*:/i.test(tag));
+  const martFoodDetails = [
+    ["Extraction method", extractionDetails(prod.tags, prod.description)],
+    ["Ingredients", foodTagValue(prod.tags, "ingredients")],
+    ["Shelf life / Best before", foodTagValue(prod.tags, "shelf life") ?? foodTagValue(prod.tags, "best before")],
+    ["Storage instructions", foodTagValue(prod.tags, "storage")],
+    ["Packaging assurance", foodTagValue(prod.tags, "packaging")],
+  ] as const;
   const hasReviewStats = reviewStats !== undefined;
 
   // Delivery / service info (from BU settings)
@@ -858,9 +877,9 @@ export default function ProductPage() {
           {/* ================================================================ */}
 
           <div className="flex flex-col rounded-3xl glass-tier-1 p-5 sm:p-6 lg:col-span-5 lg:p-6">
-            {prod.tags && prod.tags.length > 0 && (
+            {publicTags.length > 0 && (
               <div className="mb-3 flex flex-wrap gap-1.5">
-                {prod.tags.map((tag) => (
+                {publicTags.map((tag) => (
                   <span
                     key={tag}
                     className="inline-flex items-center gap-1 rounded-full border border-culinary-outline-variant/60 bg-white/60 px-2.5 py-0.5 font-culinary-heading text-[10px] font-semibold text-culinary-on-surface-variant backdrop-blur-md"
@@ -911,28 +930,11 @@ export default function ProductPage() {
               )}
 
               {vegNonVeg && (
-                <span className="flex items-center gap-1.5">
-                  <span
-                    className={cn(
-                      "flex h-4 w-4 items-center justify-center rounded-sm border-2 p-[2px]",
-                      vegNonVeg === "veg" ? "border-green-600" : "border-red-600"
-                    )}
-                    aria-hidden
-                  >
-                    <span
-                      className={cn(
-                        "h-full w-full rounded-full",
-                        vegNonVeg === "veg" ? "bg-green-600" : "bg-red-600"
-                      )}
-                    />
-                  </span>
-                  <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                    <Leaf className="h-3 w-3 text-emerald-600 dark:text-emerald-500" />
-                    {vegNonVeg === "veg" ? "Vegetarian" : "Non-Vegetarian"}
-                  </span>
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                  <FoodDietMark diet={vegNonVeg} />
+                  {vegNonVeg === "veg" ? "Vegetarian" : "Non-vegetarian"}
                 </span>
               )}
-
               {isBestSeller && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-orange-600 px-2 py-0.5 text-[10px] font-bold text-white">
                   <BadgeCheck className="h-3 w-3" />
@@ -948,7 +950,7 @@ export default function ProductPage() {
             </div>
 
             {prod.description && (
-              <p className="mt-3 font-culinary-body text-sm leading-relaxed text-muted-foreground">
+              <p className="mt-3 font-culinary-body text-base leading-relaxed text-foreground/85">
                 {prod.description}
               </p>
             )}
@@ -1137,13 +1139,38 @@ export default function ProductPage() {
               {category && catSlug && (
                 <DetailFact label="Category" value={category.name} />
               )}
-              {prod.unit && <DetailFact label="Unit" value={prod.unit} />}
-              {prod.tags.length > 0 && (
-                <DetailFact label="Tags" value={prod.tags.slice(0, 4).join(", ")} />
+              {size && <DetailFact label={martProduct ? "Net weight / volume" : "Portion size"} value={size} />}
+              {publicTags.length > 0 && (
+                <DetailFact label="Tags" value={publicTags.slice(0, 4).join(", ")} />
               )}
             </div>
           </div>
         </motion.div>
+
+        {martProduct && (
+          <section className="mt-8 rounded-2xl border bg-card p-4 sm:p-6" aria-labelledby="mart-product-details">
+            <h2 id="mart-product-details" className="font-culinary-heading text-lg font-bold">Product &amp; packaging details</h2>
+            <dl className="mt-4 grid gap-4 sm:grid-cols-2">
+              {martFoodDetails.map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-sm font-semibold text-foreground">{label}</dt>
+                  <dd className="mt-1 break-words text-sm leading-relaxed text-foreground/80">
+                    {value ?? (label === "Packaging assurance"
+                      ? "Ask support to confirm leak-proof and tamper-evident packaging. If your package arrives leaking or with a broken seal, contact support."
+                      : label === "Extraction method" ? "No extraction method listed for this product." : "See the pack label or contact support.")}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+        <section className="mt-6 space-y-2 rounded-2xl border bg-card p-4 text-sm text-foreground/85" aria-labelledby="product-support-heading">
+          <h2 id="product-support-heading" className="font-culinary-heading text-base font-bold text-foreground">Food licence &amp; customer support</h2>
+          {support?.fssaiNumber && <p>FSSAI Licence No. {support.fssaiNumber}</p>}
+          {support?.supportPhone && <p>Support <a className="font-semibold underline" href={`tel:${support.supportPhone}`}>{support.supportPhone}</a></p>}
+          {support?.supportAddress && <p>{support.supportAddress}</p>}
+          <p>{COD_STATUS}</p>
+        </section>
 
         {/* ================================================================ */}
         {/* DELIVERY + RETURNS INFO                                          */}
@@ -1158,7 +1185,7 @@ export default function ProductPage() {
               <div>
                 <p className="font-culinary-heading text-xs font-semibold">Delivery</p>
                 <p className="mt-0.5 font-culinary-body text-[11px] leading-snug text-muted-foreground">
-                  {deliveryFee > 0
+                  {martProduct ? (storeIsOpen ? MART_ORDERING_LABEL : "Ordering paused") : deliveryFee > 0
                     ? `Delivery fee ${formatCurrency(deliveryFee)}${freeDeliveryThreshold ? ` — free above ${formatCurrency(freeDeliveryThreshold)}` : ""}`
                     : "Delivery available near you"}
                 </p>
@@ -1298,6 +1325,9 @@ export default function ProductPage() {
                     index={0}
                     compact
                     rating={recRatingsMap?.[item._id]}
+                    defaultVariantName={relatedVariants.get(item.sourceId)}
+                    foodFacts={relatedVariants.factsBySourceId.get(item.sourceId)}
+                    onAddToCart={(product) => addRelatedProduct(product as CatalogItem)}
                   />
                 ))}
               </div>

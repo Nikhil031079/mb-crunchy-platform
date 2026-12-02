@@ -1,3 +1,4 @@
+import { KITCHEN_STORE_BADGE, MART_STORE_BADGE } from "@/utils/storefront-food";
 import { useMemo, useState, useCallback } from "react";
 import { Link, useNavigate } from "react-router";
 import { useQuery } from "convex/react";
@@ -112,7 +113,13 @@ function CategoriesSection({
               </span>
             </div>
             <h2 className="text-xl font-bold sm:text-2xl font-culinary-heading">Browse by Category</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Find exactly what you need</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {businessUnits.filter(({ slug }) => slug === "mb-kitchen" || slug === "mb-mart").map(({ slug }) => (
+                <Link key={slug} to={`/${slug}`} className="rounded-full border bg-card px-3 py-1.5 text-xs font-semibold text-foreground">
+                  {slug === "mb-kitchen" ? KITCHEN_STORE_BADGE : MART_STORE_BADGE}
+                </Link>
+              ))}
+            </div>
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">

@@ -1,3 +1,7 @@
+import { FoodDietMark } from "@/components/customer/FoodDietMark";
+import { useAddToCart } from "@/hooks/use-add-to-cart";
+import { getDefaultActiveVariant } from "@/utils/product-variants";
+import { foodDiet, foodSize } from "@/utils/storefront-food";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSearchParams, useNavigate, Link } from "react-router";
 import { useQuery } from "convex/react";
@@ -196,10 +200,21 @@ function ResultCardSkeleton() {
 interface ResultCardProps {
   item: SearchResult;
   query: string;
+  product?: Product;
   ratings?: Record<string, { average: number; count: number }>;
 }
 
-function ResultCard({ item, query, ratings }: ResultCardProps) {
+function ResultCard({ item, query, product, ratings }: ResultCardProps) {
+  const add = useAddToCart();
+  const [adding, setAdding] = useState(false);
+  const isMart = item._businessUnitSlug === "mb-mart";
+  const size = foodSize(getDefaultActiveVariant(product?.variants), item.tags, isMart) ??
+    (!isMart && product?.unit === "pcs" ? "1 item" : undefined);
+  const addProduct = async () => {
+    if (adding) return;
+    setAdding(true);
+    try { await add(item); } finally { setAdding(false); }
+  };
   const rating = ratings?.[item._id];
   // Visual-only thumbnail fallback for stored image URLs that fail to load.
   const [imageError, setImageError] = useState(false);
@@ -258,7 +273,8 @@ function ResultCard({ item, query, ratings }: ResultCardProps) {
             <CardContent className="flex flex-1 flex-col justify-between p-3 sm:p-4">
               <div className="space-y-1">
                 <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-sm font-semibold leading-snug line-clamp-1 transition-colors group-hover:text-primary">
+                  <h3 className="text-sm font-semibold leading-snug line-clamp-2 break-words transition-colors group-hover:text-primary">
+                    {item.itemType === "product" && <span className="mr-1 inline-flex align-middle"><FoodDietMark diet={foodDiet(product?.vegNonVeg, item.tags)} /></span>}
                     {highlightMatch(item.name, query)}
                   </h3>
                   {item.itemType !== "product" && (
@@ -271,8 +287,11 @@ function ResultCard({ item, query, ratings }: ResultCardProps) {
                   )}
                 </div>
 
+                {item.itemType === "product" && (
+                  <p className="text-xs font-semibold">{isMart ? "Net size" : "Portion"} · {size ?? "Size not listed"}</p>
+                )}
                 {item.description && (
-                  <p className="line-clamp-1 text-xs text-muted-foreground">
+                  <p className="line-clamp-2 text-xs text-foreground/80">
                     {highlightMatch(item.description, query)}
                   </p>
                 )}
@@ -306,6 +325,12 @@ function ResultCard({ item, query, ratings }: ResultCardProps) {
           </div>
         </Card>
       </Link>
+      {item.itemType === "product" && (
+        <Button type="button" onClick={addProduct} disabled={adding}
+          aria-label={`Add ${item.name} to cart`} className="mt-2 min-h-11 w-full sm:w-auto">
+          {adding ? "Adding…" : "Add to Cart"}
+        </Button>
+      )}
     </motion.div>
   );
 }
@@ -556,6 +581,9 @@ export default function SearchPage({ businessUnitSlug }: SearchPageProps) {
     api.products.getByIds,
     productSourceIds.length > 0 ? { ids: productSourceIds as never[] } : "skip",
   ) as Product[] | undefined;
+
+  const searchProductsById = useMemo(() =>
+    new Map((resultProducts ?? []).map((product) => [product._id, product])), [resultProducts]);
 
   const productCategoryBySourceId = useMemo(() => {
     const map = new Map<string, string>();
@@ -1081,6 +1109,7 @@ export default function SearchPage({ businessUnitSlug }: SearchPageProps) {
                         key={item._id}
                         item={item}
                         query={debouncedQuery}
+                        product={searchProductsById.get(item.sourceId)}
                         ratings={
                           ratingsMap as
                             | Record<string, { average: number; count: number }>

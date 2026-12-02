@@ -1051,14 +1051,16 @@ export default function CheckoutPage() {
   // Store Open Status
   // ==========================================================================
 
-  const storeIsOpen = buSettings ? isStoreCurrentlyOpen(buSettings) : true;
-  const nextOpenTime = buSettings && !storeIsOpen ? getNextOpenTime(buSettings) : null;
-
   // Kitchen serviceability
   const customerLocation = useLocationStore();
   const activeBUs = useQuery(api.businessUnits.getAll) as
     | { _id: string; name: string; slug: string; enableDelivery: boolean; serviceabilityMode?: "coordinate_radius" | "pincode_region" | "manual"; originLatitude?: number; originLongitude?: number; deliveryRadiusKm?: number }[]
     | undefined;
+
+  const selectedBU = activeBUs?.find((bu) => bu._id === selectedCheckoutBU);
+  const isMartCourier = selectedBU?.slug === "mb-mart" && selectedBU.serviceabilityMode === "pincode_region";
+  const storeIsOpen = buSettings ? isStoreCurrentlyOpen(buSettings, isMartCourier) : true;
+  const nextOpenTime = buSettings && !storeIsOpen && !isMartCourier ? getNextOpenTime(buSettings) : null;
 
   const kitchenServiceability = useMemo(() => {
     if (!activeBUs || checkoutItems.length === 0) return null;
@@ -1083,8 +1085,6 @@ export default function CheckoutPage() {
     return false; // Kitchen items + delivery + outside radius
   }, [kitchenServiceability, form.orderType]);
 
-  // Mart serviceability — determine if selected BU uses pincode_region mode
-  const selectedBU = activeBUs?.find((bu) => bu._id === selectedCheckoutBU);
   const isMartPincodeMode = selectedBU?.serviceabilityMode === "pincode_region";
 
   // Server-side Mart delivery resolution — single canonical query combining
@@ -2742,7 +2742,7 @@ export default function CheckoutPage() {
                       <Clock className="h-4 w-4" />
                       <span>Ready for pickup in: {DEFAULT_PICKUP_ESTIMATE}</span>
                     </div>
-                    {buSettings && (
+                    {selectedBU?.slug === "mb-kitchen" && buSettings && (
                       <StoreStatusDot
                         isOpen={buSettings.isOpen}
                         openingHours={buSettings.openingHours}

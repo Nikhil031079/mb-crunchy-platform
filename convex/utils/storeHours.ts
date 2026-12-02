@@ -61,10 +61,11 @@ interface StoreHoursSettings {
  */
 export function isStoreCurrentlyOpen(
   settings: StoreHoursSettings | null | undefined,
+  acceptOrdersAroundClock = false,
 ): boolean {
   if (!settings) return true;
   if (!settings.isOpen) return false;
-  if (!settings.openingHours) return true;
+  if (acceptOrdersAroundClock || !settings.openingHours) return true;
 
   const { day, minutes: currentMinutes } = getStoreNow();
   const todayKey = DAY_NAMES[day];

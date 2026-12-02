@@ -82,6 +82,7 @@ export function CrossSellSections({
                 compact
                 onAddToCart={handleAddProduct}
                 defaultVariantName={defaultVariantNameBySourceId.get(item.sourceId)}
+                foodFacts={defaultVariantNameBySourceId.factsBySourceId.get(item.sourceId)}
               />
             ))}
           </div>

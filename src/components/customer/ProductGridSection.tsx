@@ -1,3 +1,4 @@
+import { KITCHEN_STORE_BADGE, MART_STORE_BADGE } from "@/utils/storefront-food";
 import { useMemo } from "react";
 import { useQuery } from "convex/react";
 import type { LucideIcon } from "lucide-react";
@@ -102,6 +103,14 @@ export function ProductGridSection({
           </div>
         )}
         <SectionHeader title={title} subtitle={subtitle} action={action} size="sm" />
+        <div className="mt-3 flex flex-wrap gap-2">
+          {["mb-kitchen", "mb-mart"].filter((slug) =>
+            items.some((item) => buSlugsById.get(item.businessUnitId) === slug)).map((slug) => (
+            <span key={slug} className="rounded-full border bg-card px-3 py-1.5 text-xs font-semibold text-foreground">
+              {slug === "mb-kitchen" ? KITCHEN_STORE_BADGE : MART_STORE_BADGE}
+            </span>
+          ))}
+        </div>
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4">
           {items.map((item, index) => (
             <ProductCard
@@ -115,6 +124,7 @@ export function ProductGridSection({
               rating={ratingsMap?.[item._id]}
               onOpenItemDetails={onOpenItemDetails}
               defaultVariantName={defaultVariantNameBySourceId.get(item.sourceId)}
+              foodFacts={defaultVariantNameBySourceId.factsBySourceId.get(item.sourceId)}
               className={cn(index >= 4 && "hidden sm:block")}
             />
           ))}

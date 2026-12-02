@@ -209,7 +209,7 @@ function BannerSlide({ banner }: { banner: HeroBanner }) {
   const hasImage = Boolean(banner.backgroundImage) && !imageError;
 
   return (
-    <div className="relative h-full w-full">
+    <div className="relative grid min-h-[inherit] w-full">
       {hasImage ? (
         <picture className="absolute inset-0 bg-secondary">
           {banner.mobileImage && <source media="(max-width: 767px)" srcSet={banner.mobileImage} />}
@@ -224,7 +224,7 @@ function BannerSlide({ banner }: { banner: HeroBanner }) {
       ) : (
         <div
           className={cn(
-            "h-full w-full bg-gradient-to-br",
+            "absolute inset-0 bg-gradient-to-br",
             banner.gradient ?? "from-emerald-600 via-emerald-500 to-teal-600"
           )}
         />
@@ -246,8 +246,8 @@ function BannerSlide({ banner }: { banner: HeroBanner }) {
       />
 
       {/* Content */}
-      <div className="relative z-10 flex h-full items-center">
-        <div className="mx-auto max-w-4xl px-4 text-center w-full">
+      <div className="relative z-10 flex min-w-0 items-center py-10 sm:py-12">
+        <div className="mx-auto w-full max-w-4xl px-10 text-center sm:px-14">
           <motion.div
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
@@ -267,7 +267,7 @@ function BannerSlide({ banner }: { banner: HeroBanner }) {
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: 0.25 }}
-            className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl md:text-5xl lg:text-6xl drop-shadow-lg text-balance font-culinary-heading"
+            className="break-words text-[clamp(1.5rem,5vw,3.75rem)] font-extrabold leading-tight tracking-tight text-white drop-shadow-lg text-balance font-culinary-heading"
           >
             {banner.title}
           </motion.h2>
@@ -400,7 +400,7 @@ export const HeroSection = memo(function HeroSection({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.5 }}
-              className="absolute inset-0"
+              className="relative min-h-[inherit]"
             >
               <BannerSlide banner={banners[currentSlide]} />
             </motion.div>

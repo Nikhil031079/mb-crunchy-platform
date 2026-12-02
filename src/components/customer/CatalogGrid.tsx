@@ -91,6 +91,7 @@ export function CatalogGrid({
           rating={ratingsMap?.[item._id]}
           onOpenItemDetails={onOpenItemDetails}
           defaultVariantName={defaultVariantNameBySourceId.get(item.sourceId)}
+          foodFacts={defaultVariantNameBySourceId.factsBySourceId.get(item.sourceId)}
         />
       ))}
     </div>
