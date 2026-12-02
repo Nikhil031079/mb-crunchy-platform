@@ -913,7 +913,10 @@ export const create = mutation({
         .withIndex("by_idempotency_key", (q) =>
           q.eq("idempotencyKey", args.idempotencyKey),
         )
-        .filter((q) => q.eq(q.field("deletedAt"), undefined))
+        .filter((q) => q.and(
+          q.eq(q.field("deletedAt"), undefined),
+          q.eq(q.field("businessUnitId"), args.businessUnitId),
+        ))
         .first();
 
       if (existingOrder) {

@@ -50,19 +50,24 @@ export default function RefundAndCancellationPolicyPage() {
               communicated via the contact method provided at checkout.
             </p>
 
-            <h2 className="text-xl font-bold margin-y-4">Refunds for Returned Items</h2>
+            <h2 className="text-xl font-bold margin-y-4">MB Kitchen</h2>
             <p>
-              Perishable food items must be inspected at the time of delivery.
-              Returns for damaged or incorrect items must be reported within 48
-              hours of delivery. Approved refunds are processed within 3-5 business
-              days to the original payment method.
+              Hot, freshly prepared Kitchen food cannot be returned. If your order
+              arrives damaged or incorrect, contact customer support with your order number.
             </p>
 
-            <h2 className="text-xl font-bold margin-y-4">Non-returnable Items</h2>
+            <h2 className="text-xl font-bold margin-y-4">MB Mart</h2>
             <p>
-              Certain items cannot be returned, including perishable goods that
-              have been partially consumed, items past their use-by date, and
-              personalized or special-order products.
+              If a jar or bottle arrives damaged or leaking, contact customer support
+              within 48 hours for a replacement or refund. Approved refunds are
+              processed within 3–5 business days to the original payment method.
+            </p>
+
+            <h2 className="text-xl font-bold margin-y-4">Other Non-returnable Items</h2>
+            <p>
+              Partially consumed perishables, items past their use-by date,
+              and personalized or special-order products cannot be returned.
+              Report incorrect or damaged items within 48 hours.
             </p>
 
             <h2 className="text-xl font-bold margin-y-4">Contact for Refunds</h2>
