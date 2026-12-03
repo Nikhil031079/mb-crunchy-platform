@@ -5,7 +5,7 @@
 import { v } from "convex/values";
 import { query, mutation, internalQuery, internalMutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { requireAdminSession, requireAdminRole } from "./utils/adminAuth";
 import { canReadCustomerData, sanitizeOrderForCustomer } from "./utils/customerAccess";
@@ -293,16 +293,72 @@ export const finalizePaidOrder = internalMutation({
   },
 });
 
-/** Internal: store Razorpay Order ID on the MB Crunchy order. */
+function canStartRazorpayPayment(order: Doc<"orders">): boolean {
+  const awaitingPayment = order.status === "awaiting_payment";
+  const retrying = order.paymentStatus === "failed" &&
+    (order.status === "pending" || order.status === "confirmed");
+  return !order.deletedAt && (awaitingPayment || retrying) &&
+    order.paymentStatus !== "paid" && order.paymentStatus !== "refunded" &&
+    (order.paymentMethod === "razorpay" || (!order.paymentMethod && !!order.razorpayOrderId)) &&
+    (!order.deliveryQuoteRequired || order.deliveryQuoteStatus === "accepted");
+}
+
+/** Serializes gateway order creation across concurrent checkout requests. */
+export const claimRazorpayOrder = internalMutation({
+  args: { orderId: v.id("orders"), amount: v.number(), claimId: v.string(), keyId: v.string() },
+  handler: async (ctx, args) => {
+    const order = await ctx.db.get(args.orderId);
+    if (!order || !canStartRazorpayPayment(order)) {
+      throw new Error("This order is not available for online payment.");
+    }
+    const amount = Math.round(order.total * 100);
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount !== args.amount) {
+      throw new Error("The order total has changed. Refresh checkout and try again.");
+    }
+    if (order.razorpayOrderId) {
+      if (order.razorpayKeyId && order.razorpayKeyId !== args.keyId) {
+        throw new Error("Payment configuration changed. Contact support for this order.");
+      }
+      return {
+        kind: "existing" as const,
+        razorpayOrderId: order.razorpayOrderId,
+        verifyGatewayOrder: !order.razorpayKeyId,
+      };
+    }
+    const now = Date.now();
+    if (order.razorpayOrderClaim && order.razorpayOrderClaim.expiresAt > now) {
+      return { kind: "busy" as const };
+    }
+    await ctx.db.patch(order._id, {
+      razorpayOrderClaim: { id: args.claimId, expiresAt: now + 120_000 },
+    });
+    return { kind: "claimed" as const, amount, orderNumber: order.orderNumber };
+  },
+});
+
 export const updateRazorpayOrderId = internalMutation({
   args: {
     orderId: v.id("orders"),
-    razorpayOrderId: v.string(),
+    claimId: v.string(),
+    razorpayOrderId: v.optional(v.string()),
+    keyId: v.string(),
   },
   handler: async (ctx, args) => {
+    const order = await ctx.db.get(args.orderId);
+    if (!order || order.razorpayOrderClaim?.id !== args.claimId) {
+      if (args.razorpayOrderId) throw new Error("This payment attempt has expired. Please retry.");
+      return;
+    }
+    if (args.razorpayOrderId && !canStartRazorpayPayment(order)) {
+      throw new Error("This order is no longer available for online payment.");
+    }
     await ctx.db.patch(args.orderId, {
-      razorpayOrderId: args.razorpayOrderId,
-      updatedAt: Date.now(),
+      razorpayOrderClaim: undefined,
+      ...(args.razorpayOrderId ? {
+        razorpayOrderId: args.razorpayOrderId,
+        razorpayKeyId: args.keyId,
+        updatedAt: Date.now(),
+      } : {}),
     });
   },
 });

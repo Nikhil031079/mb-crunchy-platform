@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { query, mutation } from "./_generated/server";
+import { internalQuery, query, mutation } from "./_generated/server";
 import {
   hashPassword,
   verifyPassword,
@@ -71,7 +71,7 @@ export const verifySession = query({
   },
 });
 
-export const getAdminByUsername = query({
+export const getAdminByUsername = internalQuery({
   args: { username: v.string() },
   handler: async (ctx, args) => {
     const admin = await ctx.db
@@ -91,7 +91,7 @@ export const getAdminByUsername = query({
   },
 });
 
-export const getActiveSessions = query({
+export const getActiveSessions = internalQuery({
   args: { adminId: v.id("admins") },
   handler: async (ctx, args) => {
     const sessions = await ctx.db
@@ -434,23 +434,26 @@ export const resetPassword = mutation({
     newPassword: v.string(),
   },
   handler: async (ctx, args) => {
+    if (args.newPassword.length < 8 || args.newPassword.length > 256) {
+      return { token: null };
+    }
     const admin = await ctx.db
       .query("admins")
       .withIndex("by_username", (q) => q.eq("username", args.username))
       .first();
 
-    if (!admin) throw new Error("Admin not found");
+    if (!admin) return { token: null };
 
     // 10M: deactivated accounts cannot recover — enforced server-side for
     // every role (including kitchen staff, which share this mutation).
     // Rejected before key verification, password change, session churn,
     // and before recording any brute-force attempt.
     if (!admin.active) {
-      throw new Error("This account has been disabled.");
+      return { token: null };
     }
 
     if (!admin.recoveryKeyHash || !admin.recoveryKeySalt) {
-      throw new Error("No recovery key configured for this account");
+      return { token: null };
     }
 
     // 10M: same persisted 5-attempt / 15-minute protection as normal login.
@@ -459,7 +462,7 @@ export const resetPassword = mutation({
     // successful recovery clears the state. Checked before the expensive
     // PBKDF2 verification.
     if (await checkBruteForce(ctx, args.username)) {
-      throw new Error("Account temporarily locked due to too many failed attempts. Try again in 15 minutes.");
+      return { token: null };
     }
 
     const valid = await verifyPassword(
@@ -469,7 +472,7 @@ export const resetPassword = mutation({
     );
     if (!valid) {
       await recordFailedAttempt(ctx, args.username);
-      throw new Error("Invalid recovery key");
+      return { token: null };
     }
 
     await clearAttempts(ctx, args.username);

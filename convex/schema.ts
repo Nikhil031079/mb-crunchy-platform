@@ -477,6 +477,11 @@ const orders = defineTable({
   paymentMethod: v.optional(v.string()),
   paymentReference: v.optional(v.string()),
   razorpayOrderId: v.optional(v.string()),
+  razorpayKeyId: v.optional(v.string()),
+  razorpayOrderClaim: v.optional(v.object({
+    id: v.string(),
+    expiresAt: v.number(),
+  })),
   razorpayPaymentId: v.optional(v.string()),
   razorpaySignature: v.optional(v.string()),
   offerId: v.optional(v.id("offers")),

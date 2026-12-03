@@ -5,8 +5,7 @@
 // Canonical internal format: +91XXXXXXXXXX
 //   where XXXXXXXXXX is exactly 10 digits starting with 6, 7, 8, or 9.
 //
-// This utility is duplicated in src/utils/phone.ts for the frontend.
-// Both copies must stay in sync.
+// Shared by the backend and storefront.
 // ============================================================================
 
 const INDIAN_PHONE_REGEX = /^[6-9]\d{9}$/;
@@ -36,7 +35,7 @@ function stripNonDigits(input: string): string {
  *
  * Returns the 10-digit string or null if extraction fails.
  */
-function extract10Digit(input: string): string | null {
+export function extract10Digit(input: string): string | null {
   const digits = stripNonDigits(input);
 
   // Direct 10-digit match
